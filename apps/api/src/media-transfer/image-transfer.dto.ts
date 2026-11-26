@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { IsInt, IsString, Max, MaxLength, Min } from 'class-validator'
 
-export const IMAGE_PART_CHARACTERS = 524288
+export const IMAGE_PART_CHARACTERS = 60_000
 export class BeginImageTransferDto {
   @ApiProperty({ minimum: 32, maximum: 5600000 })
   @IsInt()

@@ -6,6 +6,7 @@ export const identityLabels = {
   TEAM_COACH: '教练',
   MATCH_REPORTER: '信息管理员',
   TOURNAMENT_ADMIN: '赛事管理员',
+  OTHER: '其他',
 } as const
 export type IdentityKind = keyof typeof identityLabels
 export interface IdentityCandidate {
@@ -15,21 +16,33 @@ export interface IdentityCandidate {
   teamId: string | null
   teamName: string | null
 }
+export interface IncumbentHolder {
+  userId: string
+  displayName: string
+  avatarUrl: string | null
+}
 export interface IdentityApplication {
   id: string
   kind: IdentityKind
+  customTitle?: string | null
   status: 'PENDING' | 'APPROVED' | 'REJECTED'
   version: number
   message: string
   decisionNote: string | null
   createdAt: string
   team: { id: string; name: string } | null
+  handoverTarget?: IncumbentHolder | null
 }
 export interface IdentitySnapshot {
   candidates: IdentityCandidate[]
   hasMoreCandidates: boolean
   applications: IdentityApplication[]
-  teams: { id: string; name: string }[]
+  teams: Array<{
+    id: string
+    name: string
+    incumbentCaptain?: IncumbentHolder | null
+    incumbentCoach?: IncumbentHolder | null
+  }>
   notice: string
   verifiedCandidates?: Array<IdentityCandidate & { expectedVersion: number }>
 }
@@ -42,7 +55,13 @@ export const identityRepository = {
       headers: { 'Idempotency-Key': key },
     }),
   apply: (
-    body: { kind: IdentityKind; candidateId?: string; teamId?: string; message: string },
+    body: {
+      kind: IdentityKind
+      customTitle?: string
+      candidateId?: string
+      teamId?: string
+      message: string
+    },
     key: string,
   ) =>
     request<IdentityApplication>('/me/identity/applications', {
@@ -50,6 +69,19 @@ export const identityRepository = {
       data: body,
       headers: { 'Idempotency-Key': key },
     }),
+  handover: (
+    applicationId: string,
+    body: { decision: 'ACCEPT' | 'DECLINE'; expectedVersion: number; note?: string },
+    key: string,
+  ) =>
+    request<IdentityApplication>(
+      `/me/identity/applications/${encodeURIComponent(applicationId)}/handover`,
+      {
+        method: 'POST',
+        data: body,
+        headers: { 'Idempotency-Key': key },
+      },
+    ),
 }
 export const identityActionId = () => createClientActionId('identity')
 export function openIdentity() {

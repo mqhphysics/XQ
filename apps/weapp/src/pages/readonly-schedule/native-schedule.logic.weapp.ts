@@ -38,10 +38,41 @@ export function nativeScheduleDayGroups(
     const date = nativeMatchDate(match.scheduledStartAt)
     groups.set(date, [...(groups.get(date) || []), match])
   }
-  if ((!filter.date || filter.date === today) && !groups.has(today)) groups.set(today, [])
+  const hasSecondaryFilter = Boolean(
+    filter.team || filter.stage || filter.status !== 'all' || filter.primaryOnly,
+  )
+  if (((!filter.date && !hasSecondaryFilter) || filter.date === today) && !groups.has(today))
+    groups.set(today, [])
   return [...groups.entries()].sort(([a], [b]) =>
     a === 'TBD' ? 1 : b === 'TBD' ? -1 : a.localeCompare(b) * (filter.descending ? -1 : 1),
   )
+}
+const INITIAL_UPCOMING_STATUSES = new Set(['LIVE', 'SCHEDULED', 'CHECK_IN', 'POSTPONED'])
+export function nativeInitialScheduleDay(
+  groups: ReadonlyArray<readonly [string, ReadonlyArray<MatchSummary>]>,
+  today: string,
+): string {
+  const withLive = groups.find(
+    ([day, items]) => day !== 'TBD' && items.some((match) => match.status === 'LIVE'),
+  )
+  if (withLive) return withLive[0]
+  const todayGroup = groups.find(([day]) => day === today)
+  if (todayGroup && todayGroup[1].length > 0) return today
+  const upcomingDated = groups.find(
+    ([day, items]) =>
+      day !== 'TBD' &&
+      day >= today &&
+      items.some((match) => INITIAL_UPCOMING_STATUSES.has(match.status)),
+  )
+  if (upcomingDated) return upcomingDated[0]
+  const anyUnstarted = groups.find(
+    ([day, items]) =>
+      day !== 'TBD' && items.some((match) => INITIAL_UPCOMING_STATUSES.has(match.status)),
+  )
+  if (anyUnstarted) return anyUnstarted[0]
+  if (todayGroup) return today
+  const lastDated = [...groups].reverse().find(([day]) => day !== 'TBD')
+  return lastDated?.[0] ?? today
 }
 export function filterNativeSchedule(
   matches: MatchSummary[],

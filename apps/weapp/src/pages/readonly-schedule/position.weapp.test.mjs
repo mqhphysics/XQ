@@ -96,6 +96,7 @@ test('schedule positions once without animation and preserves chosen date on pan
       nativeMatchDate: (value) => (value.startsWith('2026-11-10') ? '2026-11-10' : '2026-11-08'),
       filterNativeSchedule: (matches) => matches,
       nativeScheduleDayGroups: () => [],
+      nativeInitialScheduleDay: (_groups, today) => today,
       nativeMatchStage: () => '',
       nativeRelativeDay: () => '',
     },

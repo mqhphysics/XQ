@@ -2,6 +2,7 @@ import { Button, Image, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { useEffect, useRef, useState } from 'react'
 import { NativeImageCropper } from '../avatar-cropper/image.weapp'
+import { uploadDataUrlIfNeeded } from '../../features/native-social/image-transfer.weapp'
 import { NativePlayerFace } from './player-face.weapp'
 import {
   createClientActionId,
@@ -85,19 +86,39 @@ export function NativePlayerMedia({
           title={kind === 'avatar' ? '更换球员头像' : '更换球员背景'}
           ratio={kind === 'avatar' ? 1 : 2.8}
           output={kind === 'avatar' ? { width: 512, height: 512 } : { width: 1120, height: 400 }}
+          currentImageUrl={
+            kind === 'avatar'
+              ? preview.avatar || portraitUrl || '/api/media/defaults/player-avatar-01-v1.webp'
+              : preview.cover || '/api/media/defaults/player-cover-v1.webp'
+          }
+          currentLabel={
+            kind === 'avatar'
+              ? preview.avatar
+                ? '当前头像'
+                : portraitUrl
+                  ? '默认定妆照'
+                  : '默认头像'
+              : preview.cover
+                ? '当前背景'
+                : '默认背景'
+          }
           onCancel={() => setKind(null)}
           onConfirm={async (dataUrl) => {
             const session = readSession()
             if (!session) throw Error('请先登录账号')
             if (pending.current?.data !== dataUrl || pending.current.kind !== kind)
               pending.current = { data: dataUrl, key: createClientActionId('player-' + kind), kind }
+            const transferred = await uploadDataUrlIfNeeded(dataUrl)
             const asset = await request<MediaAsset>('/media-assets', {
               method: 'POST',
+              timeout: 15000,
               data: {
                 purpose: kind === 'avatar' ? 'PLAYER_AVATAR' : 'PLAYER_BACKGROUND',
                 targetId: playerId,
                 clientSubmissionId: pending.current.key,
-                dataUrl,
+                ...(transferred.imageUploadId
+                  ? { imageUploadId: transferred.imageUploadId }
+                  : { dataUrl }),
               },
             })
             if (readSession()?.accessToken !== session.accessToken)

@@ -22,6 +22,11 @@ import type {
   StandingRow,
   TeamSummary,
 } from '../../features/product/product.types'
+import {
+  buildTeamRankings,
+  formatTeamRankingValue,
+  type TeamRankingMetric,
+} from './team-ranking.logic'
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
 import './index.weapp.scss'
@@ -32,7 +37,7 @@ import {
 } from '../../features/native-navigation/index.weapp'
 import { useNativePanelVisible } from '../../components/native-navigation/panel-context.weapp'
 
-const tabs = ['积分', '射手榜', '助攻榜']
+const tabs = ['积分', '射手榜', '球队榜']
 export default function NativeDataScreen() {
   const { state, load, selectTournament, tournamentId } = useNativeCompetition({
     viewerDefault: true,
@@ -200,16 +205,12 @@ function NativeDataContent({
         </SwiperItem>
         <SwiperItem>
           <NativeRefreshScroll
-            id="native-data-assists"
+            id="native-data-teams"
             className={`native-data-scroll${showKnockout ? ' native-data-scroll--inset' : ''}`}
             scrollY
             showScrollbar={false}
           >
-            <LeaderTable
-              rows={data.leaders.assists}
-              mode="assists"
-              tournamentId={data.tournament.id}
-            />
+            <TeamRankingTable data={data} />
           </NativeRefreshScroll>
         </SwiperItem>
       </Swiper>
@@ -365,6 +366,69 @@ function LeaderTable({
           </Button>
         )
       })}
+    </View>
+  )
+}
+const teamRankingTabs: Array<{ key: TeamRankingMetric; label: string; colTitle: string }> = [
+  { key: 'goals', label: '进球榜', colTitle: '进球' },
+  { key: 'defense', label: '防守榜', colTitle: '失球' },
+  { key: 'winRate', label: '胜率榜', colTitle: '胜率' },
+]
+function TeamRankingTable({ data }: { data: CompetitionDataResponse }) {
+  const [metric, setMetric] = useState<TeamRankingMetric>('goals')
+  const rows = buildTeamRankings(data, metric)
+  const activeTab = teamRankingTabs.find((item) => item.key === metric) ?? teamRankingTabs[0]!
+  return (
+    <View className="native-data-panel">
+      <View className="native-team-ranking__head">
+        <Text className="native-section-title">球队榜</Text>
+        <View className="native-team-ranking__pills" role="tablist">
+          {teamRankingTabs.map((item) => (
+            <Button
+              key={item.key}
+              className={`native-team-ranking__pill${metric === item.key ? ' is-active' : ''}`}
+              aria-selected={metric === item.key}
+              onClick={() => setMetric(item.key)}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </View>
+      </View>
+      <View className="native-leader native-leader--head native-team-ranking__head-row">
+        <Text>#</Text>
+        <Text>球队</Text>
+        <Text className="native-team-ranking__played">场次</Text>
+        <Text className="native-team-ranking__stat">{activeTab.colTitle}</Text>
+      </View>
+      {rows.length === 0 && <Text className="native-note">暂无参赛球队统计</Text>}
+      {rows.map((row) => (
+        <Button
+          hoverClass="native-press"
+          hoverStartTime={0}
+          hoverStayTime={60}
+          className="native-leader native-team-ranking__row"
+          key={row.teamId}
+          onClick={() => void openTeam(row.teamId, data.tournament.id)}
+        >
+          <Text className={`native-leader__rank native-leader__rank--${row.rank}`}>{row.rank}</Text>
+          <View className="native-team-ranking__team">
+            <TeamCrest team={row.team} interactive={false} size="small" />
+            <View>
+              <Text className="native-leader__name">{row.shortName || row.teamName}</Text>
+              <Text className="native-team-ranking__meta">
+                {row.played > 0
+                  ? `${row.won}胜 ${row.drawn}平 ${row.lost}负 · 零封${row.cleanSheets}`
+                  : '暂未完赛'}
+              </Text>
+            </View>
+          </View>
+          <Text className="native-team-ranking__played">{row.played}</Text>
+          <Text className="native-leader__value native-team-ranking__stat">
+            {formatTeamRankingValue(row, metric)}
+          </Text>
+        </Button>
+      ))}
     </View>
   )
 }

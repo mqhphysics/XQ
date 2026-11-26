@@ -1,14 +1,16 @@
 import { Button, Image, Text, View } from '@tarojs/components'
+import Taro from '@tarojs/taro'
 import { knockoutRoundLabel } from '@xiaoqiu/contracts'
 import { useState } from 'react'
 import { resolveMediaUrl } from '../../features/product/product.repository'
 import { demoCrestUrl } from '../../features/product/demo-media'
 import { openMatch } from '../../features/product/match-navigation'
+import { formatTime } from '../../features/product/product.format'
 import {
-  formatTime,
-  matchStatusLabel,
-  matchStatusTone,
-} from '../../features/product/product.format'
+  canShowMatchStream,
+  resolveMatchStatusBadge,
+  resolveMatchStreamBadgeLabel,
+} from '../../features/readonly-match/live-status.logic'
 import type { MatchSummary, TeamSummary } from '../../features/product/product.types'
 import { TbdCrest, TBD_LABEL } from '../../components/tbd-team'
 
@@ -29,9 +31,7 @@ function RowCrest({ team }: { team: TeamSummary | null }) {
       onError={() => setFailed(true)}
     />
   ) : (
-    <Text className="native-schedule-row__crest native-schedule-row__crest--empty">
-      {team?.shortName.slice(0, 1) || '?'}
-    </Text>
+    <TbdCrest className="native-schedule-row__crest" size="small" />
   )
 }
 
@@ -56,7 +56,18 @@ export function WideScheduleRow({
   const scored = match.homeScore !== null && match.awayScore !== null
   const penalty = match.homePenaltyScore !== null || match.awayPenaltyScore !== null
   const adjudicated = Boolean(match.statusReason?.startsWith('组委会裁定'))
+  const statusBadge = resolveMatchStatusBadge(match)
+  const streamVisible = canShowMatchStream(match)
   const group = match.groupName ?? match.title
+  const copyStream = (url: string) => {
+    void Taro.setClipboardData?.({ data: url })
+      .then(() => {
+        void Taro.showToast?.({ title: '直播网址已复制', icon: 'none' })
+      })
+      .catch(() => {
+        void Taro.showToast?.({ title: '复制失败，请重试', icon: 'none' })
+      })
+  }
   return (
     <Button
       hoverClass="native-press"
@@ -73,7 +84,11 @@ export function WideScheduleRow({
             {knockoutRoundLabel(match) ?? match.roundName ?? match.stageName ?? match.title}
           </Text>
           <Text className="native-schedule-row__group">
-            {competitionLabel ? `${competitionLabel} · ${group}` : group}
+            {competitionLabel
+              ? competitionLabel.includes(group)
+                ? competitionLabel
+                : `${competitionLabel} · ${group}`
+              : group}
           </Text>
         </View>
         <View className="native-schedule-row__fixture">
@@ -88,7 +103,7 @@ export function WideScheduleRow({
             </Text>
             {penalty && (
               <Text className="native-schedule-row__penalty">
-                点球 {match.homePenaltyScore ?? 0} : {match.awayPenaltyScore ?? 0}
+                ({match.homePenaltyScore ?? 0}:{match.awayPenaltyScore ?? 0})
               </Text>
             )}
           </View>
@@ -99,11 +114,27 @@ export function WideScheduleRow({
             裁定赛果
           </Text>
         ) : (
-          <Text
-            className={`native-schedule-row__status native-schedule-row__status--${matchStatusTone(match.status)}`}
-          >
-            {matchStatusLabel(match.status)}
-          </Text>
+          <View className="native-schedule-row__status-group">
+            {streamVisible && match.liveStreamUrl ? (
+              <View
+                className="native-schedule-row__stream"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  copyStream(match.liveStreamUrl!)
+                }}
+              >
+                <View className="native-live-dot native-live-dot--inverse" />
+                <Text>{resolveMatchStreamBadgeLabel(match)}</Text>
+              </View>
+            ) : (
+              <View
+                className={`native-schedule-row__status native-schedule-row__status--${statusBadge.tone}`}
+              >
+                {statusBadge.blinking && <View className="native-live-dot" />}
+                <Text>{statusBadge.label}</Text>
+              </View>
+            )}
+          </View>
         )}
         <View className="native-schedule-row__venue">
           <View className="native-schedule-row__pin" />

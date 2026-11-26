@@ -6,4 +6,6 @@ export type NotificationActorDto = {
     id: string;
     displayName: string;
     avatarUrl: string | null;
+    official?: boolean;
+    bio?: string | null;
 };

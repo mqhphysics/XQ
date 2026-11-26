@@ -1,5 +1,5 @@
 import Taro from '@tarojs/taro'
-import type { imageCrop } from './crop.logic'
+import type { CropDrawTransform } from './crop.logic'
 
 function bounded<T>(work: Promise<T>, label: string, ms = 8000): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -21,9 +21,9 @@ function bounded<T>(work: Promise<T>, label: string, ms = 8000): Promise<T> {
 export async function exportNativeCrop(
   canvasId: string,
   path: string,
-  crop: NonNullable<ReturnType<typeof imageCrop>>,
-  output: { width: number; height: number },
+  transform: CropDrawTransform,
 ) {
+  const output = { width: transform.outputWidth, height: transform.outputHeight }
   const canvas = await bounded(
     new Promise<Taro.Canvas>((resolve, reject) => {
       const query = Taro.createSelectorQuery()
@@ -41,6 +41,11 @@ export async function exportNativeCrop(
   canvas.width = output.width
   canvas.height = output.height
   const context = canvas.getContext('2d') as {
+    save: () => void
+    restore: () => void
+    translate: (x: number, y: number) => void
+    rotate: (angle: number) => void
+    scale: (x: number, y: number) => void
     clearRect: (x: number, y: number, width: number, height: number) => void
     drawImage: (image: ReturnType<Taro.Canvas['createImage']>, ...coordinates: number[]) => void
   }
@@ -54,17 +59,18 @@ export async function exportNativeCrop(
     '读取图片',
   )
   context.clearRect(0, 0, output.width, output.height)
+  context.save()
+  context.translate(output.width / 2 + transform.panX, output.height / 2 + transform.panY)
+  if (transform.rotation) context.rotate((transform.rotation * Math.PI) / 180)
+  if (transform.flipX) context.scale(-1, 1)
   context.drawImage(
     image,
-    crop.x,
-    crop.y,
-    crop.width,
-    crop.height,
-    0,
-    0,
-    output.width,
-    output.height,
+    -transform.imageWidth / 2,
+    -transform.imageHeight / 2,
+    transform.imageWidth,
+    transform.imageHeight,
   )
+  context.restore()
   const file = await bounded(
     Taro.canvasToTempFilePath({
       canvas,

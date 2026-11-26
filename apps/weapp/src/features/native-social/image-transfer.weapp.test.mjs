@@ -9,10 +9,12 @@ function harness({
   changeDuringRead = false,
   changeAfterLastPart = false,
   loseFirstPartReply = false,
+  offlineAfterFirstPart = false,
   existingUploads,
 }) {
   let token = 'first-account',
-    lost = false
+    lost = false,
+    networkDown = false
   const calls = [],
     uploads = existingUploads || new Map()
   const module = { exports: {} }
@@ -25,6 +27,8 @@ function harness({
   vm.runInNewContext(code, {
     module,
     exports: module.exports,
+    setTimeout: (fn) => setTimeout(fn, 0),
+    clearTimeout,
     require(name) {
       if (name.endsWith('/session')) return { readSession: () => ({ accessToken: token }) }
       if (name === './images.weapp')
@@ -42,18 +46,25 @@ function harness({
             if (!path.includes('/parts/')) {
               if (!uploads.has(id))
                 uploads.set(id, {
-                  parts: Math.ceil(options.data.characters / 524288),
+                  parts: Math.ceil(options.data.characters / 60000),
                   characters: options.data.characters,
                   received: new Set(),
                 })
               const row = uploads.get(id)
-              return { id, parts: row.parts, partCharacters: 524288, received: [...row.received] }
+              return { id, parts: row.parts, partCharacters: 60000, received: [...row.received] }
             }
             const index = Number(path.split('/').at(-1)),
               row = uploads.get(id)
+            if (networkDown) {
+              throw new Error('response lost after storage')
+            }
             row.received.add(index)
-            if (loseFirstPartReply && !lost) {
+            if (loseFirstPartReply && index === 0 && !lost) {
               lost = true
+              throw new Error('response lost after storage')
+            }
+            if (offlineAfterFirstPart && index === 0) {
+              networkDown = true
               throw new Error('response lost after storage')
             }
             if (changeAfterLastPart && index === row.parts - 1) token = 'second-account'
@@ -74,30 +85,50 @@ test('small native images keep the compatible inline path without starting a tra
   })
   assert.equal(h.calls.length, 0)
 })
-test('multiple native images use sub-megabyte parts and resume a stored chunk after a lost response', async () => {
+test('a single dropped chunk reply recovers automatically via transient retry without surfacing an error', async () => {
   const h = harness({
+    values: {
+      first: 'data:image/png;base64,' + 'A'.repeat(200000),
+    },
+    loseFirstPartReply: true,
+  })
+  const progress = []
+  const result = await h.submit([{ path: 'first', mime: 'image/png' }], (v) => progress.push(v))
+  assert.equal(result.imageUploadIds.length, 1)
+  assert.equal(progress.at(-1), 100)
+  assert.equal(h.calls.filter((call) => call.path.endsWith('/parts/0')).length, 2)
+})
+test('multiple native images use sub-megabyte parts and resume a stored chunk after a lost response', async () => {
+  const first = harness({
     values: {
       first: 'data:image/png;base64,' + 'A'.repeat(900000),
       second: 'data:image/png;base64,' + 'B'.repeat(400000),
     },
-    loseFirstPartReply: true,
+    offlineAfterFirstPart: true,
   })
   const images = [
     { path: 'first', mime: 'image/png' },
     { path: 'second', mime: 'image/png' },
   ]
-  await assert.rejects(h.submit(images), /response lost/)
+  await assert.rejects(first.submit(images), /response lost/)
   const retained = images[0].transferId
+  const resumed = harness({
+    values: {
+      first: 'data:image/png;base64,' + 'A'.repeat(900000),
+      second: 'data:image/png;base64,' + 'B'.repeat(400000),
+    },
+    existingUploads: first.uploads,
+  })
   const progress = []
-  const result = await h.submit(images, (value) => progress.push(value))
+  const result = await resumed.submit(images, (value) => progress.push(value))
   assert.equal(result.imageUploadIds[0], retained)
   assert.equal(result.imageUploadIds.length, 2)
   assert.equal(progress.at(-1), 100)
-  assert(h.calls.every((call) => Buffer.byteLength(JSON.stringify(call.body)) < 950000))
-  assert.equal(h.calls.filter((call) => call.path.endsWith(retained + '/parts/0')).length, 1)
-  const count = h.calls.filter((call) => call.path.includes('/parts/')).length
-  await h.submit(images)
-  assert.equal(h.calls.filter((call) => call.path.includes('/parts/')).length, count)
+  assert(resumed.calls.every((call) => Buffer.byteLength(JSON.stringify(call.body)) < 96000))
+  assert.equal(resumed.calls.filter((call) => call.path.endsWith(retained + '/parts/0')).length, 0)
+  const count = resumed.calls.filter((call) => call.path.includes('/parts/')).length
+  await resumed.submit(images)
+  assert.equal(resumed.calls.filter((call) => call.path.includes('/parts/')).length, count)
 })
 test('account changes during file reading or after the last chunk never return another account submission', async () => {
   const small = harness({ values: { small: 'data:image/png;base64,AAAA' }, changeDuringRead: true })
@@ -112,7 +143,7 @@ test('account changes during file reading or after the last chunk never return a
 
 test('a reconstructed page resumes persisted upload IDs after a failed chunk response', async () => {
   const values = { photo: 'data:image/png;base64,' + 'A'.repeat(900000) }
-  const first = harness({ values, loseFirstPartReply: true })
+  const first = harness({ values, offlineAfterFirstPart: true })
   const images = [{ path: 'photo', mime: 'image/png' }]
   let persisted
   await assert.rejects(
@@ -130,5 +161,5 @@ test('a reconstructed page resumes persisted upload IDs after a failed chunk res
   const result = await next.submit(persisted)
   assert.equal(result.imageUploadIds[0], persisted[0].transferId)
   assert.equal(next.calls.filter((call) => call.path.endsWith('/parts/0')).length, 0)
-  assert.equal(next.calls.filter((call) => call.path.endsWith('/parts/1')).length, 1)
+  assert.equal(next.calls.filter((call) => call.path.endsWith('/parts/15')).length, 1)
 })

@@ -20,6 +20,7 @@ import { goalMediaEnabled, mediaPermissions } from './media-policy'
 import { DEFAULT_COVERS, defaultAvatar, defaultCover } from '../media/default-media'
 import { AiModerationService } from '../ai-moderation/ai-moderation.service'
 import { syncLinkedPlayerAvatar } from '../media/linked-player-avatar'
+import { ImageTransferService } from '../media-transfer/image-transfer.service'
 
 interface MediaRow {
   id: string
@@ -56,6 +57,7 @@ export class ManagedMediaService {
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(ResultsService) private readonly results: ResultsService,
     @Optional() @Inject(AiModerationService) private readonly aiModeration?: AiModerationService,
+    @Optional() @Inject(ImageTransferService) private readonly imageTransfers?: ImageTransferService,
   ) {}
 
   async submit(authorization: string | undefined, body: SubmitMediaDto, requestId: string) {
@@ -84,7 +86,14 @@ export class ManagedMediaService {
       )
     )
       throw forbidden('只有本队队长或管理员可以更换队徽或球队背景')
-    const media = await validateMedia(body.dataUrl, body.purpose, body.posterDataUrl)
+    if (!body.dataUrl && !body.imageUploadId) throw invalidMedia('请上传图片内容')
+    let resolvedDataUrl = body.dataUrl
+    if (!resolvedDataUrl && body.imageUploadId) {
+      if (!this.imageTransfers) throw invalidMedia('图片分片上传服务暂不可用')
+      const [resolved] = await this.imageTransfers.resolveImages(session, [body.imageUploadId], 1)
+      resolvedDataUrl = resolved
+    }
+    const media = await validateMedia(resolvedDataUrl!, body.purpose, body.posterDataUrl)
     const id = randomUUID()
     try {
       const row = await this.prisma.$transaction(
@@ -147,6 +156,7 @@ export class ManagedMediaService {
         },
         { timeout: 20_000 },
       )
+      if (body.imageUploadId) await this.imageTransfers?.completeImages(session, [body.imageUploadId])
       return this.toDto(row, session, await this.targetIsCurrent(this.prisma, row))
     } catch (error) {
       await this.storage.abort(session.organizationId, id)

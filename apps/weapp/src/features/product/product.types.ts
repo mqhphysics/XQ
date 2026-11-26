@@ -31,6 +31,8 @@ export interface MatchSummary {
   resultStatus?: string
   id: string
   tournamentId: string
+  tournamentName?: string | null
+  cupName?: string | null
   matchCode: string
   title: string
   status: MatchStatus
@@ -49,6 +51,8 @@ export interface MatchSummary {
   roundName?: string | null
   homePlaceholder?: string | null
   awayPlaceholder?: string | null
+  livePhase?: 'FIRST_HALF' | 'HALF_TIME' | 'SECOND_HALF' | 'PENALTY_SHOOTOUT' | null
+  liveStreamUrl?: string | null
 }
 
 export interface PostAuthor {
@@ -298,6 +302,25 @@ export interface TeamDashboardResponse {
   posts: PostSummary[]
   recentMatches: MatchSummary[]
   upcomingMatches: MatchSummary[]
+  honors?:
+    | Array<{
+        tournamentId: string
+        tournamentName: string
+        place: 'CHAMPION' | 'RUNNER_UP' | 'THIRD_PLACE'
+        label: string
+        decidedAt: string | null
+      }>
+    | undefined
+  constituentColleges?: string[] | undefined
+  relatedTeams?:
+    | Array<{
+        id: string
+        name: string
+        shortName: string
+        crestUrl: string | null
+        collegeName: string | null
+      }>
+    | undefined
   roster: Array<{
     rosterSource?: 'OFFICIAL_SNAPSHOT' | 'TEAM_MEMBERSHIP'
     id: string
@@ -353,6 +376,7 @@ export interface PlayerDetailResponse {
       minutesPlayed: number | null
       appearanceRecorded?: boolean
       participationConfirmed?: boolean
+      playerTeamId?: string | null
     }
   >
 }
@@ -369,6 +393,15 @@ export interface MatchExperienceResponse extends MatchSummary {
   /** 快报: official posts linked to this match; empty when none. */
   flashReports?: PostSummary[]
   attendance: number | null
+  penaltyShootout?: {
+    rounds: number
+    kicks: Array<{
+      round: number
+      side: 'HOME' | 'AWAY'
+      outcome: 'SCORED' | 'MISSED'
+      player: { id: string; displayName: string; shirtNumber: string | null } | null
+    }>
+  } | null
   events: Array<{
     id: string
     type: string
@@ -559,16 +592,36 @@ export interface MessageUser {
   id: string
   displayName: string
   avatarUrl: string | null
+  official?: boolean
+  bio?: string | null
+}
+
+export interface OfficialAccountSummary {
+  id: string
+  username: string
+  displayName: string
+  avatarUrl: string | null
+  bio: string | null
+  official: boolean
+  existingConversationId: string | null
+  lastMessageAt: string | null
+  latestMessage: { id: string; body: string; isMine: boolean; createdAt: string } | null
+  unreadCount: number
 }
 
 export interface ConversationListResponse {
   canSend?: boolean
+  officialOnly?: boolean
+  officialAccounts?: OfficialAccountSummary[]
   items: Array<{
     id: string
     counterpart: MessageUser
     lastMessageAt: string | null
     latestMessage: { id: string; body: string; isMine: boolean; createdAt: string } | null
     unreadCount: number
+    canSend?: boolean
+    blocked?: boolean
+    sendDisabledReason?: string | null
   }>
 }
 
@@ -577,6 +630,19 @@ export interface BadgePreferenceResponse {
   preferredKind: string | null
   displayedKind: string | null
   version: number
+}
+
+export interface RoleHandoverNotice {
+  applicationId: string
+  roleKind: 'TEAM_CAPTAIN' | 'TEAM_COACH'
+  teamId: string
+  teamName: string
+  applicantUserId: string
+  applicantName: string
+  applicantAvatarUrl: string | null
+  expectedVersion: number
+  status: 'PENDING' | 'ACCEPTED' | 'DECLINED'
+  decidedAt?: string | null | undefined
 }
 
 export interface MessageListResponse {
@@ -588,6 +654,8 @@ export interface MessageListResponse {
     isMine: boolean
     readAt: string | null
     createdAt: string
+    kind?: 'USER' | 'ADMIN_NOTICE' | 'ROLE_HANDOVER' | undefined
+    handover?: RoleHandoverNotice | null | undefined
   }>
 }
 

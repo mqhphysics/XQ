@@ -1,6 +1,6 @@
 {
   "name": "@xiaoqiu/api",
-  "version": "0.1.0",
+  "version": "0.9.12",
   "private": true,
   "scripts": {
     "contracts:build": "npm --prefix ../../packages/contracts run build",
@@ -21,6 +21,8 @@
     "db:import:registration": "tsx src/roster/import-registration.cli.ts",
     "predb:bootstrap-admin": "npm run prisma:generate",
     "db:bootstrap-admin": "tsx src/database/bootstrap-admin.cli.ts",
+    "mcp:token": "tsx src/mcp/mcp-token.cli.ts",
+    "mcp:token:dist": "node dist/mcp/mcp-token.cli.js",
     "predb:seed": "npm run prisma:generate",
     "db:seed": "tsx src/database/seed.ts",
     "test:integration": "npm run pretest && tsc -p tsconfig.test.json && node scripts/copy-prisma-engine.mjs dist/test/generated/prisma && node scripts/test.mjs integration",

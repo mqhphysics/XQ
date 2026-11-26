@@ -11,6 +11,7 @@ const metricRows: Array<{
     label: string
     outcome: TechnicalOutcome
     field: keyof TechnicalTotals
+    metric?: TechnicalMetric
     tone?: string
   }>
 }> = [
@@ -64,9 +65,18 @@ const metricRows: Array<{
       { label: '错失', outcome: 'FAILURE', field: 'chancesMissed', tone: 'warm' },
     ],
   },
+  {
+    metric: 'AERIAL',
+    label: '争顶',
+    buttons: [
+      { label: '成功', outcome: 'SUCCESS', field: 'aerialSuccess' },
+      { label: '失败', outcome: 'FAILURE', field: 'aerialFailure', tone: 'warm' },
+      { label: '获得角球', outcome: 'SUCCESS', field: 'corners', metric: 'CORNER', tone: 'muted' },
+    ],
+  },
 ]
 /** Top-to-bottom: high-frequency actions sit lowest, closest to the thumb. */
-export const recordRows = ['FOUL', 'CHANCE', 'SHOT', 'DRIBBLE', 'TACKLE', 'PASS'].map(
+export const recordRows = ['FOUL', 'CHANCE', 'SHOT', 'DRIBBLE', 'TACKLE', 'PASS', 'AERIAL'].map(
   (metric) => metricRows.find((row) => row.metric === metric)!,
 )
 export type RecorderMode = 'full' | 'lite'
@@ -86,7 +96,7 @@ export function recorderGeometry(
     compact = matchControls && availableHeight < 570,
     chrome = RECORDER_CHROME + (matchControls ? 50 : 0) - (compact ? 48 : 0),
     /* The board never scrolls: on small phones rows shrink towards these floors instead. */
-    minimum = mode === 'lite' ? 56 : 36
+    minimum = mode === 'lite' ? 56 : 32
   const rowHeight = Math.max(
     minimum,
     Math.floor((availableHeight - chrome - (rows - 1) * 7) / rows),
@@ -203,9 +213,10 @@ const outcomeText: Partial<Record<TechnicalMetric, Partial<Record<TechnicalOutco
   SHOT: { ATTEMPT: '射门', ON_TARGET: '射正', OFF_TARGET: '射偏', GOAL: '进球' },
   FOUL: { FOUL: '犯规', YELLOW_CARD: '黄牌', RED_CARD: '红牌' },
   CHANCE: { SUCCESS: '创造机会', FAILURE: '错失机会' },
+  AERIAL: { SUCCESS: '争顶✓', FAILURE: '争顶✗' },
   CORNER: { SUCCESS: '角球' },
 }
-/** The newest three still-active operations, newest first, as short labels. */
+/** The newest active operations, newest first, as compact pill labels (<shirtNo>·<action> / <team>·<action>). */
 export function recentRecords(
   active: readonly TechnicalOperation[],
   teams: ReadonlyArray<{
@@ -214,14 +225,15 @@ export function recentRecords(
     name?: string
     players: ReadonlyArray<{ id: string; displayName: string; shirtNumber: string | null }>
   }>,
-  limit = 3,
+  limit = 5,
 ) {
   const who = (teamId: string, playerId: string | null) => {
     const team = teams.find((item) => item.id === teamId),
       player = team?.players.find((item) => item.id === playerId)
-    return player
-      ? `${player.shirtNumber ? player.shirtNumber + ' ' : ''}${player.displayName}`
-      : `${team?.shortName || team?.name || '球队'} 全队`
+    if (player) {
+      return player.shirtNumber?.trim() || player.displayName.slice(0, 3)
+    }
+    return (team?.shortName || team?.name || '球队').slice(0, 2)
   }
   return active
     .filter((operation) => operation.kind === 'COUNT' || operation.kind === 'SET_TOTALS')
@@ -231,9 +243,9 @@ export function recentRecords(
       id: operation.id,
       text:
         operation.kind === 'COUNT'
-          ? `${who(operation.teamId, operation.playerId)} · ${outcomeText[operation.metric]?.[operation.outcome] || operation.metric}`
+          ? `${who(operation.teamId, operation.playerId)}·${outcomeText[operation.metric]?.[operation.outcome] || operation.metric}`
           : operation.kind === 'SET_TOTALS'
-            ? `${who(operation.teamId, operation.playerId)} · 汇总`
+            ? `${who(operation.teamId, operation.playerId)}·汇总`
             : '',
     }))
 }

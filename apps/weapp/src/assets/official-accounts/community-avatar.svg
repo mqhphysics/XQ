@@ -1,1 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" rx="100" fill="#426c59"/><circle cx="256" cy="226" r="168" fill="none" stroke="#e3cc8e" stroke-width="2" opacity=".45"/><g fill="none" stroke="#f7f4df" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"><path d="M173 155h166v119H239l-51 42v-42h-15z"/><path d="M212 201h88m-88 31h61"/></g><text x="256" y="422" text-anchor="middle" font-family="Microsoft YaHei,sans-serif" font-size="44" font-weight="700" letter-spacing="8" fill="#f7f4df">晓球</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg-community" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1d5440"/>
+      <stop offset="55%" stop-color="#2a6e54"/>
+      <stop offset="100%" stop-color="#3c8a6b"/>
+    </linearGradient>
+    <radialGradient id="glow-community" cx="0.35" cy="0.3" r="0.65">
+      <stop offset="0%" stop-color="#b8ecd0" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1d5440" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="comet-community" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ef6824"/>
+      <stop offset="100%" stop-color="#f7b74a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg-community)"/>
+  <rect width="512" height="512" fill="url(#glow-community)"/>
+  <path d="M104 374c74 34 172 28 246-22 25-17 47-39 64-64-32 33-72 56-120 67-66 15-134 7-190-15z" fill="url(#comet-community)"/>
+  <g transform="translate(256 222)">
+    <path d="M-92 -64c0-18 14-32 32-32h100c18 0 32 14 32 32v62c0 18-14 32-32 32H-10l-38 30v-30h-12c-18 0-32-14-32-32v-62z" fill="#faf8ed"/>
+    <path d="M-16 8h64c16 0 28 13 28 28v34c0 16-12 28-28 28h-6v24l-30-24h-28c-16 0-28-12-28-28V36c0-15 12-28 28-28z" fill="#f7b74a"/>
+    <polygon points="-10,-52 6,-40 0,-21 -20,-21 -26,-40" fill="#1d5440"/>
+    <circle cx="16" cy="53" r="8" fill="#1d5440"/>
+    <circle cx="40" cy="53" r="8" fill="#1d5440"/>
+    <circle cx="-8" cy="53" r="8" fill="#1d5440"/>
+  </g>
+</svg>

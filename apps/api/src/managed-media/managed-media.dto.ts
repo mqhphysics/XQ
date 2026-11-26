@@ -29,10 +29,17 @@ export class SubmitMediaDto {
   clientSubmissionId!: string
 
   // GIF/photo ≤ 6 MiB; EVENT_CLIP MP4 ≤ 10 MiB (base64 ≈ 13.99 M characters).
-  @ApiProperty({type:String,minLength:32,maxLength:14000000})
+  @ApiPropertyOptional({ type: String, minLength: 32, maxLength: 14000000 })
+  @IsOptional()
   @IsString()
   @Length(32, 14_000_000)
-  dataUrl!: string
+  dataUrl?: string
+
+  /** Chunked transfer ID created via PUT /me/image-transfers/:id for 100 KB payload limits. */
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  imageUploadId?: string
 
   /** EVENT_CLIP MP4 only: a still frame captured by the client, re-encoded by the server. */
   @ApiPropertyOptional({type:String,minLength:32,maxLength:2800000})

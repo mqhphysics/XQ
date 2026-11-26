@@ -940,25 +940,56 @@ page,
     white-space: nowrap;
   }
   page .public-app .native-schedule-row__status {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
     justify-self: center;
     min-width: 50px;
-    padding: 4px 7px;
-    border-radius: 4px;
-    background: #e3efe4;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid #cfd9cc;
+    background: #f6f9f4;
     color: #315f44;
     font-size: 10.5px;
-    font-weight: 850;
+    font-weight: 750;
     text-align: center;
     white-space: nowrap;
   }
-  page .public-app .native-schedule-row__status--warning,
-  page .public-app .native-schedule-row__status--danger {
-    background: #f5e8bc;
-    color: #725415;
+  page .public-app .native-schedule-row__status--halftime,
+  page .public-app .native-schedule-row__status--postponed,
+  page .public-app .native-schedule-row__status--cancelled {
+    border-color: rgba(202, 138, 4, 0.35);
+    background: #fef9e8;
+    color: #8a6421;
   }
   page .public-app .native-schedule-row__status--live {
-    background: #fbe3d6;
-    color: #a2461d;
+    border-color: rgba(217, 65, 65, 0.36);
+    background: #fff4f2;
+    color: #b93829;
+  }
+  page .public-app .native-schedule-row__status--finished {
+    border-color: #dde3db;
+    background: #f4f6f3;
+    color: #6c796e;
+  }
+  page .public-app .native-schedule-row__status-group {
+    display: inline-flex;
+    align-items: center;
+    justify-self: center;
+    gap: 4px;
+  }
+  page .public-app .native-schedule-row__stream {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #e12d39;
+    color: #ffffff;
+    font-size: 9.5px;
+    font-weight: 700;
+    white-space: nowrap;
   }
   page .public-app .native-schedule-row__status--ruled {
     background: #f3ecd9;

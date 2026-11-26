@@ -9,7 +9,13 @@ import {
   useWorkflowRead,
   workflowRequest,
 } from './client'
-import type { OfficialResults, ProgressionPreview, RuleVersion, WorkflowProps } from './types'
+import type {
+  OfficialResults,
+  ProgressionPreview,
+  ReportWorkspace,
+  RuleVersion,
+  WorkflowProps,
+} from './types'
 import './workflows.css'
 
 interface ScheduleRulesSnapshot {
@@ -20,6 +26,7 @@ interface ScheduleRulesSnapshot {
 }
 const progressionReasons: Record<string, string> = {
   SOURCE_UNCONFIRMED: '来源比赛还有未确认报告',
+  SOURCE_GROUP_SCHEDULE_INCOMPLETE: '来源小组赛程尚未完整发布',
   SOURCE_VOID: '来源比赛已作废，无法使用该结果安排晋级',
   UNRESOLVED_GROUP_RANK: '来源小组排名仍存在未解决的并列',
   CONFIRMED_RULE_VERSION_MISMATCH: '来源报告绑定的规程与所选规程不同，请核对报告版本后选择对应规程',
@@ -62,11 +69,21 @@ function ProgressionWorkspace({ context, tournamentId }: WorkflowProps) {
     context,
     canReadResults ? `/public/tournaments/${encodeURIComponent(tournamentId)}/results` : null,
   )
+  const [targetMatchId, setTargetMatchId] = useState('')
   const [preview, setPreview] = useState<ProgressionPreview | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const [reason, setReason] = useState('')
   const [confirmation, setConfirmation] = useState(false)
+  const [decidingMatchId, setDecidingMatchId] = useState('')
+  const [homePenalty, setHomePenalty] = useState('')
+  const [awayPenalty, setAwayPenalty] = useState('')
+  const [decisionReason, setDecisionReason] = useState('')
+  const [decisionBusy, setDecisionBusy] = useState(false)
+  const [decisionMessage, setDecisionMessage] = useState('')
+  const tournamentMatches = (snapshot.data?.matches ?? []).filter(
+    (match) => match.tournamentId === tournamentId,
+  )
   const command = useWorkflowCommand<{ version: number }>(
     context,
     (result) => {
@@ -90,7 +107,13 @@ function ProgressionWorkspace({ context, tournamentId }: WorkflowProps) {
         await workflowRequest<ProgressionPreview>(
           context,
           `/admin/tournaments/${encodeURIComponent(tournamentId)}/progression/preview`,
-          { method: 'POST', body: { ruleVersionId: selected.id } },
+          {
+            method: 'POST',
+            body: {
+              ruleVersionId: selected.id,
+              ...(targetMatchId ? { targetMatchId } : {}),
+            },
+          },
         ),
       )
     } catch (error) {
@@ -107,11 +130,87 @@ function ProgressionWorkspace({ context, tournamentId }: WorkflowProps) {
       headers: { 'Idempotency-Key': actionId() },
       body: {
         ruleVersionId: preview.ruleVersionId,
+        ...(targetMatchId ? { targetMatchId } : {}),
         expectedVersion: preview.version,
         sourceHash: preview.sourceHash,
         reason: reason.trim(),
       },
     })
+  }
+  const submitPenaltyDecision = async () => {
+    if (!decidingMatchId || decisionBusy || command.locked) return
+    const homeText = homePenalty.trim()
+    const awayText = awayPenalty.trim()
+    if (!/^\d{1,2}$/.test(homeText) || !/^\d{1,2}$/.test(awayText)) {
+      setDecisionMessage('请填写有效的双方点球比分（0–99 整数）。')
+      return
+    }
+    if (Number(homeText) === Number(awayText)) {
+      setDecisionMessage('点球大战必须决出胜负，双方点球不能相同。')
+      return
+    }
+    if (decisionReason.trim().length < 2) {
+      setDecisionMessage('请填写至少两个字的裁定原因。')
+      return
+    }
+    const targetResult = results.data?.confirmedResults.find((item) => item.id === decidingMatchId)
+    setDecisionBusy(true)
+    setDecisionMessage('')
+    try {
+      const ws = await workflowRequest<ReportWorkspace & { editorToken?: string }>(
+        context,
+        `/matches/${encodeURIComponent(decidingMatchId)}/report/editor`,
+        { method: 'POST', body: { clientActionId: actionId() } },
+      )
+      if (
+        !ws.editorToken ||
+        !ws.homeTeam.rosterSnapshotId ||
+        !ws.awayTeam.rosterSnapshotId ||
+        !ws.ruleVersionId
+      ) {
+        throw new Error('比赛缺少编辑凭据、锁定名单或已发布规程，无法直接提交点球裁定。')
+      }
+      const baseFields = ws.latest?.fields ?? {
+        homeScore: String(targetResult?.homeScore ?? ws.officialResult.homeScore ?? ''),
+        awayScore: String(targetResult?.awayScore ?? ws.officialResult.awayScore ?? ''),
+        homePenaltyScore: '',
+        awayPenaltyScore: '',
+        outcome: 'FINISHED' as const,
+        events: [],
+        notes: '',
+      }
+      await workflowRequest(context, `/matches/${encodeURIComponent(decidingMatchId)}/report`, {
+        method: 'POST',
+        body: {
+          clientActionId: actionId(),
+          action: 'CONFIRM_SCORE',
+          editorToken: ws.editorToken,
+          expectedVersion: ws.reportVersion,
+          homeRosterSnapshotId: ws.homeTeam.rosterSnapshotId,
+          awayRosterSnapshotId: ws.awayTeam.rosterSnapshotId,
+          ruleVersionId: ws.ruleVersionId,
+          reason: decisionReason.trim(),
+          fields: {
+            ...baseFields,
+            homePenaltyScore: homeText,
+            awayPenaltyScore: awayText,
+          },
+        },
+      })
+      const hadPreview = Boolean(preview)
+      setDecidingMatchId('')
+      setHomePenalty('')
+      setAwayPenalty('')
+      setDecisionReason('')
+      setDecisionMessage('已保存点球大战裁定并刷新正式赛果。')
+      results.refresh()
+      snapshot.refresh()
+      if (hadPreview) await loadPreview()
+    } catch (error) {
+      setDecisionMessage(errorMessage(error))
+    } finally {
+      setDecisionBusy(false)
+    }
   }
   const teamName = (id: string) => snapshot.data?.teams.find((team) => team.id === id)?.name ?? id
   const matchName = (id: string) =>
@@ -168,23 +267,139 @@ function ProgressionWorkspace({ context, tournamentId }: WorkflowProps) {
                     <th>比分</th>
                     <th>客队</th>
                     <th>确认版本</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {results.data.confirmedResults.map((result) => (
-                    <tr key={result.id}>
-                      <td>{matchName(result.id)}</td>
-                      <td>{teamName(result.homeTeamId)}</td>
-                      <td>
-                        {result.homeScore ?? '—'}:{result.awayScore ?? '—'}
-                      </td>
-                      <td>{teamName(result.awayTeamId)}</td>
-                      <td>v{results.data!.sourceVersions[result.id] ?? 0}</td>
-                    </tr>
-                  ))}
+                  {results.data.confirmedResults.map((result) => {
+                    const isKnockoutDraw = !result.groupId && result.homeScore === result.awayScore
+                    const hasPenalty =
+                      result.homePenaltyScore !== null &&
+                      result.homePenaltyScore !== undefined &&
+                      result.awayPenaltyScore !== null &&
+                      result.awayPenaltyScore !== undefined
+                    return (
+                      <tr key={result.id}>
+                        <td>{matchName(result.id)}</td>
+                        <td>{teamName(result.homeTeamId)}</td>
+                        <td>
+                          {result.homeScore ?? '—'}:{result.awayScore ?? '—'}
+                          {hasPenalty
+                            ? `（点球 ${result.homePenaltyScore}:${result.awayPenaltyScore}）`
+                            : ''}
+                        </td>
+                        <td>{teamName(result.awayTeamId)}</td>
+                        <td>v{results.data!.sourceVersions[result.id] ?? 0}</td>
+                        <td>
+                          {isKnockoutDraw ? (
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={decisionBusy || command.locked}
+                              onClick={() => {
+                                setDecidingMatchId(result.id)
+                                setHomePenalty(
+                                  result.homePenaltyScore === null ||
+                                    result.homePenaltyScore === undefined
+                                    ? ''
+                                    : String(result.homePenaltyScore),
+                                )
+                                setAwayPenalty(
+                                  result.awayPenaltyScore === null ||
+                                    result.awayPenaltyScore === undefined
+                                    ? ''
+                                    : String(result.awayPenaltyScore),
+                                )
+                                setDecisionReason('')
+                                setDecisionMessage('')
+                              }}
+                            >
+                              {hasPenalty ? '修改点球/裁定' : '补录点球/裁定'}
+                            </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
+            {decisionMessage ? (
+              <p className="mc-alert" role="status">
+                {decisionMessage}
+              </p>
+            ) : null}
+            {decidingMatchId ? (
+              <div className="wf-preview">
+                <div className="wf-facts">
+                  <span className="mc-badge">平局点球/裁定</span>
+                  <span>{matchName(decidingMatchId)}</span>
+                </div>
+                <div className="wf-player-grid">
+                  <label className="mc-field">
+                    主队点球比分
+                    <input
+                      inputMode="numeric"
+                      maxLength={2}
+                      value={homePenalty}
+                      disabled={decisionBusy}
+                      aria-label="主队点球比分"
+                      onChange={(event) =>
+                        setHomePenalty(event.target.value.replace(/\D/g, '').slice(0, 2))
+                      }
+                    />
+                  </label>
+                  <label className="mc-field">
+                    客队点球比分
+                    <input
+                      inputMode="numeric"
+                      maxLength={2}
+                      value={awayPenalty}
+                      disabled={decisionBusy}
+                      aria-label="客队点球比分"
+                      onChange={(event) =>
+                        setAwayPenalty(event.target.value.replace(/\D/g, '').slice(0, 2))
+                      }
+                    />
+                  </label>
+                </div>
+                <label className="mc-field">
+                  裁定原因
+                  <input
+                    maxLength={240}
+                    value={decisionReason}
+                    disabled={decisionBusy}
+                    aria-label="裁定原因"
+                    placeholder="填写点球结果核对或组委会裁定说明"
+                    onChange={(event) => setDecisionReason(event.target.value)}
+                  />
+                </label>
+                <div className="mc-actions">
+                  <button
+                    type="button"
+                    disabled={decisionBusy}
+                    onClick={() => {
+                      void submitPenaltyDecision()
+                    }}
+                  >
+                    {decisionBusy ? '正在保存…' : '保存点球裁定'}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={decisionBusy}
+                    onClick={() => {
+                      setDecidingMatchId('')
+                      setDecisionMessage('')
+                    }}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {!results.data.confirmedResults.length ? (
               <p className="mc-muted">尚无正式确认结果。</p>
             ) : null}
@@ -210,6 +425,26 @@ function ProgressionWorkspace({ context, tournamentId }: WorkflowProps) {
               {versions.map((rule) => (
                 <option key={rule.id} value={rule.id}>
                   v{rule.version} · {rule.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="mc-field">
+            目标场次 / 轮次
+            <select
+              aria-label="晋级目标场次"
+              disabled={command.locked || previewBusy}
+              value={targetMatchId}
+              onChange={(event) => {
+                setTargetMatchId(event.target.value)
+                setPreview(null)
+                setConfirmation(false)
+              }}
+            >
+              <option value="">自动选择下一待晋级轮次</option>
+              {tournamentMatches.map((match) => (
+                <option key={match.id} value={match.id}>
+                  {match.title || match.id}
                 </option>
               ))}
             </select>
@@ -246,31 +481,35 @@ function ProgressionWorkspace({ context, tournamentId }: WorkflowProps) {
                 </ul>
               </div>
             ) : null}
-            <div className="mc-table-wrap">
-              <table className="mc-table">
-                <thead>
-                  <tr>
-                    <th>目标比赛</th>
-                    <th>位置</th>
-                    <th>晋级球队</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.slots
-                    .filter((slot) => slot.teamId !== slot.previousTeamId)
-                    .map((slot) => (
-                      <tr key={`${slot.targetMatchId}:${slot.side}`}>
-                        <td>{matchName(slot.targetMatchId)}</td>
-                        <td>{slot.side === 'HOME' ? '主队' : '客队'}</td>
-                        <td>
-                          {slot.previousTeamId ? teamName(slot.previousTeamId) : '待定'} →{' '}
-                          {teamName(slot.teamId)}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
+            {preview.slots.some((slot) => slot.teamId !== slot.previousTeamId) ? (
+              <div className="mc-table-wrap">
+                <table className="mc-table">
+                  <thead>
+                    <tr>
+                      <th>目标比赛</th>
+                      <th>位置</th>
+                      <th>晋级球队</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.slots
+                      .filter((slot) => slot.teamId !== slot.previousTeamId)
+                      .map((slot) => (
+                        <tr key={`${slot.targetMatchId}:${slot.side}`}>
+                          <td>{matchName(slot.targetMatchId)}</td>
+                          <td>{slot.side === 'HOME' ? '主队' : '客队'}</td>
+                          <td>
+                            {slot.previousTeamId ? teamName(slot.previousTeamId) : '待定'} →{' '}
+                            {teamName(slot.teamId)}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="mc-muted">当前轮次晋级球队已全部填入赛程位置，无需重复确认。</p>
+            )}
             <p className="mc-muted">
               确认时服务器会再次核对规程、报名、小组、来源报告和下游比赛。来源发生变化时，此预览失效。
             </p>

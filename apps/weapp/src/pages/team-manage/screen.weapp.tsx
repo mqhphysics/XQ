@@ -218,6 +218,10 @@ export default function NativeTeamManage({
             {coverEdit && (
               <NativeTeamCoverEditor
                 teamId={teamId}
+                currentImageUrl={team!.coverUrl || '/api/media/defaults/team-cover-v2.webp'}
+                currentLabel={
+                  team!.coverUrl && !/\/defaults\//.test(team!.coverUrl) ? '当前背景' : '默认背景'
+                }
                 onClose={() => setCoverEdit(false)}
                 onSaved={async () => {
                   const fresh = await teamManagementRepository.read(teamId)

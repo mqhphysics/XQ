@@ -63,7 +63,23 @@ export const nativeSocialApi = {
   commentMatch: (...args: Parameters<typeof productRepository.reviewMatch>) => {
     return performNativeWrite('matchComments', () => productRepository.reviewMatch(...args))
   },
-  sendMessage: (...args: Parameters<typeof productRepository.sendMessage>) => {
-    return performNativeWrite('privateMessages', () => productRepository.sendMessage(...args))
+  sendMessage: (
+    recipientUserId: string,
+    body: string,
+    clientMessageId: string,
+    options?: { allowOfficialBypass?: boolean },
+  ) => {
+    if (options?.allowOfficialBypass) {
+      const session = readSession()
+      if (!session) return Promise.reject(new Error('请先登录账号'))
+      const token = session.accessToken
+      return productRepository.sendMessage(recipientUserId, body, clientMessageId).then((value) => {
+        if (readSession()?.accessToken !== token) throw new Error('账号已切换，请重新打开页面')
+        return value
+      })
+    }
+    return performNativeWrite('privateMessages', () =>
+      productRepository.sendMessage(recipientUserId, body, clientMessageId),
+    )
   },
 }

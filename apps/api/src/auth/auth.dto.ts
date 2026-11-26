@@ -339,11 +339,22 @@ export class UpdateProfileDto {
 export class UploadAvatarDto {
   @ApiProperty({
     type: String,
-    description: '浏览器裁剪压缩后的 data URL；最大约 72 KiB 原始文件',
+    required: false,
+    description: '浏览器裁剪压缩后的 data URL；最大约 72 KiB 原始文件（小程序分片上传时可改传 imageUploadId）',
   })
+  @IsOptional()
   @IsString()
   @Length(100, 100_000)
-  dataUrl!: string
+  dataUrl?: string
+
+  @ApiProperty({
+    format: 'uuid',
+    required: false,
+    description: '通过 /me/image-transfers 分片上传后的图片标识',
+  })
+  @IsOptional()
+  @IsUUID()
+  imageUploadId?: string
 }
 
 export class AdminIdentityDto {

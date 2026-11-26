@@ -554,3 +554,63 @@
   font-size: 26px;
   line-height: 1.5;
 }
+.native-identity-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.native-identity-field-group > text {
+  font-size: 26px;
+  font-weight: 700;
+  color: #214e34;
+}
+.native-identity-field-group .native-field.native-field {
+  margin: 0;
+}
+.native-select__chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-right: 4px solid #657461;
+  border-bottom: 4px solid #657461;
+  transform: rotate(45deg);
+  margin-right: 6px;
+  margin-bottom: 4px;
+}
+.native-identity-incumbent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 18px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 2px solid #dfe7d7;
+  background: #f6f8f2;
+  font-size: 25px;
+  line-height: 1.45;
+  color: #5b6b59;
+}
+.native-identity-incumbent > text:first-child {
+  font-weight: 750;
+  color: #214f34;
+}
+.native-handover-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 8px 0;
+}
+.native-handover-confirm__text {
+  font-size: 28px;
+  line-height: 1.55;
+  color: #2c4033;
+}
+.native-handover-confirm__actions {
+  display: flex;
+  gap: 14px;
+}
+.native-handover-confirm__actions > button {
+  flex: 1;
+  margin: 0;
+}

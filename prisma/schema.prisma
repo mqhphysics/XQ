@@ -347,6 +347,7 @@ model Organization {
   directMessages       DirectMessage[]
 
   matchReportRevisions   MatchReportRevision[]
+  officialSheets         MatchOfficialSheet[]
   lineupPlans            TeamLineupPlan[]
   lineupRevisions        TeamLineupRevision[]
   resultProjections      MatchResultProjection[]
@@ -431,6 +432,7 @@ model User {
   directMessages               DirectMessage[]          @relation("DirectMessageSender")
 
   matchReportRevisions   MatchReportRevision[]   @relation("MatchReportAuthor")
+  uploadedOfficialSheets MatchOfficialSheet[]    @relation("OfficialSheetUploader")
   lineupRevisions        TeamLineupRevision[]    @relation("LineupRevisionAuthor")
   lineupConfirmations    TeamLineupPlan[]        @relation("LineupConfirmationAuthor")
   tournamentProgressions TournamentProgression[] @relation("ProgressionAuthor")
@@ -746,6 +748,7 @@ model Tournament {
   progressionVersion Int                     @default(0) @map("progression_version")
   progressions       TournamentProgression[]
   lineupPlans        TeamLineupPlan[]
+  officialSheets     MatchOfficialSheet[]
 
   @@unique([organizationId, tournamentCode], map: "tournaments_organization_id_tournament_code_key")
   @@unique([competitionDefinitionId, seasonId], map: "tournaments_competition_season_key")
@@ -1132,6 +1135,10 @@ model Match {
   actualStartedAt DateTime? @map("actual_started_at") @db.Timestamptz(3)
   actualEndedAt DateTime? @map("actual_ended_at") @db.Timestamptz(3)
   reporterCompletedAt DateTime? @map("reporter_completed_at") @db.Timestamptz(3)
+  livePhase String? @map("live_phase") @db.VarChar(24)
+  livePhaseChangedAt DateTime? @map("live_phase_changed_at") @db.Timestamptz(3)
+  liveStreamUrl String? @map("live_stream_url") @db.VarChar(512)
+  liveStreamUpdatedAt DateTime? @map("live_stream_updated_at") @db.Timestamptz(3)
   technicalLogs MatchTechnicalLog[]
   id                 String            @id @default(uuid()) @db.Uuid
   organizationId     String            @map("organization_id") @db.Uuid
@@ -1151,6 +1158,7 @@ model Match {
   awayScore          Int?              @map("away_score")
   homePenaltyScore   Int?              @map("home_penalty_score")
   awayPenaltyScore   Int?              @map("away_penalty_score")
+  penaltyShootout    Json?             @map("penalty_shootout") @db.JsonB
   statusReason       String?           @map("status_reason") @db.VarChar(240)
   summary            String?           @db.VarChar(800)
   attendance         Int?
@@ -1177,6 +1185,7 @@ model Match {
   reportVersion          Int                     @default(0) @map("report_version")
   confirmedReportVersion Int?                    @map("confirmed_report_version")
   reportRevisions        MatchReportRevision[]
+  officialSheets         MatchOfficialSheet[]
   lineupPlans            TeamLineupPlan[]
   resultProjections      MatchResultProjection[]
 
@@ -1978,6 +1987,7 @@ model IdentityApplication {
   organizationId      String       @map("organization_id") @db.Uuid
   userId              String       @map("user_id") @db.Uuid
   kind                String       @db.VarChar(32)
+  customTitle         String?      @map("custom_title") @db.VarChar(80)
   teamId              String?      @map("team_id") @db.Uuid
   candidateId         String?      @map("candidate_id") @db.VarChar(64)
   message             String       @db.VarChar(1000)
@@ -2116,4 +2126,34 @@ model MatchTechnicalLog {
   recorder User @relation(fields:[recorderUserId],references:[id],onDelete:Restrict)
   @@unique([organizationId,matchId,recorderUserId],map:"technical_logs_org_match_recorder_key")
   @@map("match_technical_logs")
+}
+
+model MatchOfficialSheet {
+  id               String       @id @default(uuid()) @db.Uuid
+  organizationId   String       @map("organization_id") @db.Uuid
+  tournamentId     String       @map("tournament_id") @db.Uuid
+  matchId          String       @map("match_id") @db.Uuid
+  uploadedByUserId String       @map("uploaded_by_user_id") @db.Uuid
+  fileName         String       @map("file_name") @db.VarChar(128)
+  mimeType         String       @map("mime_type") @db.VarChar(32)
+  byteSize         Int          @map("byte_size")
+  width            Int
+  height           Int
+  sha256           String       @db.Char(64)
+  pageLabel        String?      @map("page_label") @db.VarChar(80)
+  aiStatus         String       @default("PENDING") @map("ai_status") @db.VarChar(24)
+  aiProcessedAt    DateTime?    @map("ai_processed_at") @db.Timestamptz(3)
+  aiNote           String?      @map("ai_note") @db.VarChar(500)
+  aiResult         Json?        @map("ai_result") @db.JsonB
+  deletedAt        DateTime?    @map("deleted_at") @db.Timestamptz(3)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  tournament   Tournament   @relation(fields: [tournamentId, organizationId], references: [id, organizationId], onDelete: Restrict, map: "match_official_sheets_tournament_organization_fkey")
+  match        Match        @relation(fields: [matchId, organizationId], references: [id, organizationId], onDelete: Cascade, map: "match_official_sheets_match_organization_fkey")
+  uploadedBy   User         @relation("OfficialSheetUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, matchId, deletedAt, createdAt], map: "match_official_sheets_org_match_deleted_created_idx")
+  @@index([organizationId, aiStatus, deletedAt, createdAt], map: "match_official_sheets_org_ai_status_deleted_created_idx")
+  @@map("match_official_sheets")
 }

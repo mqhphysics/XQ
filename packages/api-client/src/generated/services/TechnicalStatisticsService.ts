@@ -16,7 +16,7 @@ export class TechnicalStatisticsService {
      */
     public static technicalStatisticsControllerGet(
         matchId: string,
-        schemaVersion?: 1 | 2 | 3,
+        schemaVersion?: 1 | 2 | 3 | 4,
     ): CancelablePromise<TechnicalStatisticsResponseDto> {
         return __request(OpenAPI, {
             method: 'GET',

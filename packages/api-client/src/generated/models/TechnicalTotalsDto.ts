@@ -4,6 +4,8 @@
 /* eslint-disable */
 export type TechnicalTotalsDto = {
     corners?: number;
+    aerialSuccess?: number;
+    aerialFailure?: number;
     passSuccess: number;
     passFailure: number;
     tackleSuccess: number;

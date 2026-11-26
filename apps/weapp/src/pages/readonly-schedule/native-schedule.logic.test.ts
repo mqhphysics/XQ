@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { nativeScheduleDayGroups } from './native-schedule.logic.weapp.ts'
 import {
+  nativeInitialScheduleDay,
+  nativeScheduleDayGroups,
   nativeRelativeDay,
   emptyScheduleFilter,
   filterNativeSchedule,
@@ -53,6 +54,14 @@ test('today remains an explicit scroll target between past and future even witho
     nativeScheduleDayGroups([], { ...emptyScheduleFilter, date: '2026-10-26' }, '2026-10-27')
       .length,
     0,
+  )
+  assert.deepEqual(
+    nativeScheduleDayGroups(
+      [rows[0]!],
+      { ...emptyScheduleFilter, status: 'upcoming' },
+      '2026-10-27',
+    ).map(([date]) => date),
+    ['2026-10-26'],
   )
 })
 test('mobile dates use the league calendar across UTC midnight', () => {
@@ -127,4 +136,19 @@ test('every mobile knockout parent is centred on its two sources without connect
       ),
     )
   }
+})
+test('initial schedule day prefers live or today matches, otherwise nearest upcoming unstarted match day', () => {
+  const today = '2026-11-21'
+  const past = match('past', { status: 'FINISHED', scheduledStartAt: '2026-11-10T04:00:00Z' })
+  const upcoming1 = match('u1', { status: 'SCHEDULED', scheduledStartAt: '2026-11-23T04:20:00Z' })
+  const upcoming2 = match('u2', { status: 'SCHEDULED', scheduledStartAt: '2026-11-25T04:20:00Z' })
+  const groupsNoToday = nativeScheduleDayGroups([past, upcoming1, upcoming2], emptyScheduleFilter, today)
+  assert.equal(nativeInitialScheduleDay(groupsNoToday, today), '2026-11-23')
+
+  const todayMatch = match('td', { status: 'SCHEDULED', scheduledStartAt: '2026-11-21T06:00:00Z' })
+  const groupsWithToday = nativeScheduleDayGroups([past, todayMatch, upcoming1], emptyScheduleFilter, today)
+  assert.equal(nativeInitialScheduleDay(groupsWithToday, today), today)
+
+  const groupsAllDone = nativeScheduleDayGroups([past], { ...emptyScheduleFilter, status: 'finished' }, today)
+  assert.equal(nativeInitialScheduleDay(groupsAllDone, today), '2026-11-10')
 })

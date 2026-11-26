@@ -7,6 +7,9 @@ export type {
   ReportWorkspaceResponseDto as ReportWorkspace,
   ReportFieldsDto as ReportFields,
   ReportEventDto as ReportEvent,
+  ReportPenaltyKickDto as ReportPenaltyKick,
+  OfficialSheetAiParsedResultDto as OfficialSheetAiResult,
+  OfficialSheetAiJobDto as OfficialSheetAiJob,
 } from '../../../../../packages/api-client/src/generated/index'
 export const reportId = () => createClientActionId('report')
 export const nativeReportApi = {

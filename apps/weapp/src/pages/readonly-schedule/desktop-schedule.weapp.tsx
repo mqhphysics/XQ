@@ -1,4 +1,4 @@
-import { Button, Picker, ScrollView, Switch, Text, View } from '@tarojs/components'
+import { Button, Picker, RootPortal, ScrollView, Switch, Text, View } from '@tarojs/components'
 import Taro, { useDidShow } from '@tarojs/taro'
 import { useNativePanelVisible } from '../../components/native-navigation/panel-context.weapp'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -6,7 +6,13 @@ import { useNativeRefreshTask } from '../../features/product/native-refresh.weap
 import { campusRepository } from '../../features/campus/campus.repository.h5'
 import { realTournaments } from '../../features/product/competition-scope.weapp'
 import { nativeFocusLabel } from '../index/home-display.logic.weapp'
-import { switchNativeSection } from '../../features/native-navigation/index.weapp'
+import {
+  clearReporterGuideArmed,
+  isReporterGuideArmed,
+  openNativeReporterGuidePage,
+  reporterGuideEntryEvent,
+  switchNativeSection,
+} from '../../features/native-navigation/index.weapp'
 import { NativeRefreshScroll } from '../../features/product/native-refresh.weapp'
 import { PublicShell } from '../../components/public-shell'
 import { DataState } from '../../components/public-ui'
@@ -21,9 +27,11 @@ import { productRepository } from '../../features/product/product.repository'
 import { readSession } from '../../features/product/session'
 import { formatDate, formatTime } from '../../features/product/product.format'
 import type { CompetitionDataResponse, TeamSummary } from '../../features/product/product.types'
+import '../../features/getting-started/spotlight.weapp.scss'
 import {
   emptyScheduleFilter,
   filterNativeSchedule,
+  nativeInitialScheduleDay,
   nativeMatchDate,
   nativeRelativeDay,
   nativeMatchStage,
@@ -64,8 +72,7 @@ export default function NativeSchedulePage() {
           labels[match.id] = nativeFocusLabel(
             {
               ...match,
-              focusCupName: competition?.cupName || '',
-              focusGender: competition?.gender || '',
+              focusCupName: competition?.cupName || match.cupName || '',
             },
             tournament.name,
           ).replace(/小组([A-Z])/, '$1组')
@@ -126,51 +133,6 @@ function ScheduleContent({
   const [filter, setFilter] = useState(emptyScheduleFilter)
   const visible = useNativePanelVisible()
   const [today, setToday] = useState(() => nativeMatchDate(new Date().toISOString()))
-  const [listTarget, setListTarget] = useState(`native-schedule-day-${today}`)
-  const [listHeight, setListHeight] = useState(0)
-  const [positioned, setPositioned] = useState(false)
-  const initialized = useRef(false)
-  const jumpToDay = (date: string) => {
-    setListTarget('')
-    Taro.nextTick(() => setListTarget(`native-schedule-day-${date}`))
-  }
-  useDidShow(() => setToday(nativeMatchDate(new Date().toISOString())))
-  useEffect(() => {
-    if (!visible || initialized.current) return
-    let cancelled = false
-    // Keep the initial positioning out of view. Once placed, the native scroll view
-    // owns its position; returning to this mounted panel must never issue another jump.
-    Taro.nextTick(() =>
-      Taro.createSelectorQuery()
-        .select('.native-schedule-list')
-        .boundingClientRect((rect) => {
-          if (cancelled) return
-          const height = (rect as { height?: number })?.height
-          if (height) setListHeight(Math.ceil(height))
-          setListTarget('')
-        })
-        .exec(() =>
-          Taro.nextTick(() => {
-            if (cancelled) return
-            setListTarget(`native-schedule-day-${today}`)
-            Taro.nextTick(() =>
-              Taro.createSelectorQuery()
-                .select('.native-schedule-list')
-                .scrollOffset(() => {
-                  if (cancelled) return
-                  initialized.current = true
-                  setPositioned(true)
-                  setListTarget('')
-                })
-                .exec(),
-            )
-          }),
-        ),
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [visible, today])
   const [draft, setDraft] = useState(emptyScheduleFilter)
   const [filterOpen, setFilterOpen] = useState(false)
   const [selectOpen, setSelectOpen] = useState(false)
@@ -197,6 +159,80 @@ function ScheduleContent({
     () => nativeScheduleDayGroups(matches, filter, today),
     [matches, filter, today],
   )
+  const initialDay = useMemo(() => nativeInitialScheduleDay(groups, today), [groups, today])
+  const guideTargetDay = useMemo(() => {
+    if (!groups.length) return ''
+    const initialGroup = groups.find(([date, items]) => date === initialDay && items.length > 0)
+    if (initialGroup) return initialGroup[0]
+    const upcomingGroup = groups.find(
+      ([date, items]) => date >= initialDay && date !== 'TBD' && items.length > 0,
+    )
+    if (upcomingGroup) return upcomingGroup[0]
+    return groups.find(([, items]) => items.length > 0)?.[0] || ''
+  }, [groups, initialDay])
+  const guideTargetMatchId = useMemo(
+    () => groups.find(([date]) => date === guideTargetDay)?.[1]?.[0]?.id || '',
+    [groups, guideTargetDay],
+  )
+  const [listTarget, setListTarget] = useState(() => `native-schedule-day-${initialDay}`)
+  const [listHeight, setListHeight] = useState(0)
+  const [positioned, setPositioned] = useState(false)
+  const [guideArmed, setGuideArmed] = useState(isReporterGuideArmed)
+  const [guideBox, setGuideBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  const initialized = useRef(false)
+  useEffect(() => {
+    const sync = (next: boolean) => setGuideArmed(Boolean(next))
+    Taro.eventCenter?.on?.(reporterGuideEntryEvent, sync)
+    return () => {
+      Taro.eventCenter?.off?.(reporterGuideEntryEvent, sync)
+    }
+  }, [])
+  const jumpToDay = (date: string) => {
+    setListTarget('')
+    Taro.nextTick(() => setListTarget(`native-schedule-day-${date}`))
+  }
+  useEffect(() => {
+    if (guideArmed && visible && positioned && guideTargetDay) {
+      jumpToDay(guideTargetDay)
+    }
+  }, [guideArmed, visible, positioned, guideTargetDay])
+  useDidShow(() => setToday(nativeMatchDate(new Date().toISOString())))
+  useEffect(() => {
+    if (!visible || initialized.current) return
+    let cancelled = false
+    // Keep the initial positioning out of view. Once placed, the native scroll view
+    // owns its position; returning to this mounted panel must never issue another jump.
+    Taro.nextTick(() =>
+      Taro.createSelectorQuery()
+        .select('.native-schedule-list')
+        .boundingClientRect((rect) => {
+          if (cancelled) return
+          const height = (rect as { height?: number })?.height
+          if (height) setListHeight(Math.ceil(height))
+          setListTarget('')
+        })
+        .exec(() =>
+          Taro.nextTick(() => {
+            if (cancelled) return
+            setListTarget(`native-schedule-day-${initialDay}`)
+            Taro.nextTick(() =>
+              Taro.createSelectorQuery()
+                .select('.native-schedule-list')
+                .scrollOffset(() => {
+                  if (cancelled) return
+                  initialized.current = true
+                  setPositioned(true)
+                  setListTarget('')
+                })
+                .exec(),
+            )
+          }),
+        ),
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [visible, initialDay])
   const dates = [
     ...new Set([
       today,
@@ -205,6 +241,51 @@ function ScheduleContent({
         .filter((date) => date !== 'TBD'),
     ]),
   ].sort()
+  useEffect(() => {
+    if (!guideArmed || !visible || !positioned || !guideTargetMatchId) {
+      setGuideBox(null)
+      return
+    }
+    let alive = true
+    let samples = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const win = Taro.getWindowInfo()
+    const w = win.windowWidth || 375
+    const h = win.windowHeight || 760
+    const safeTop = (win.statusBarHeight || 20) + 44
+    const inWindow = (rect: { left: number; top: number; width: number; height: number } | null | undefined) =>
+      Boolean(
+        rect &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.left > -2 &&
+          rect.left + rect.width < w + 2 &&
+          rect.top >= safeTop &&
+          rect.top + rect.height <= h - 40,
+      )
+    const measure = () => {
+      if (!alive) return
+      Taro.createSelectorQuery()
+        .select('#native-reporter-guide-first-match')
+        .boundingClientRect()
+        .select('.native-main-root >>> #native-reporter-guide-first-match')
+        .boundingClientRect()
+        .exec((results: Array<{ left: number; top: number; width: number; height: number } | null>) => {
+          if (!alive) return
+          const rect = results?.find((item) => inWindow(item))
+          if (rect) {
+            setGuideBox({ left: rect.left, top: rect.top, width: rect.width, height: rect.height })
+            return
+          }
+          if (++samples < 24) timer = setTimeout(measure, 80)
+        })
+    }
+    timer = setTimeout(measure, 120)
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [guideArmed, visible, positioned, guideTargetMatchId])
   const teams = new Map<string, TeamSummary>()
   data.schedule.forEach((match) => {
     if (match.homeTeam) teams.set(match.homeTeam.id, match.homeTeam)
@@ -262,7 +343,7 @@ function ScheduleContent({
         scrollX
         showScrollbar={false}
         enhanced
-        scrollIntoView={`native-date-${filter.date || today}`}
+        scrollIntoView={`native-date-${filter.date || initialDay}`}
         scrollWithAnimation={false}
       >
         <View className="native-date-rail__items">
@@ -271,7 +352,7 @@ function ScheduleContent({
             className={!filter.date ? 'is-active' : ''}
             onClick={() => {
               setFilter((value) => ({ ...value, date: '' }))
-              jumpToDay(today)
+              jumpToDay(initialDay)
             }}
           >
             <Text>全部</Text>
@@ -342,8 +423,8 @@ function ScheduleContent({
                   <Text>可以上下查看其他日期</Text>
                 </View>
               )}
-              {items.map((match) =>
-                wide ? (
+              {items.map((match) => {
+                const row = wide ? (
                   <WideScheduleRow
                     key={match.id}
                     match={match}
@@ -355,14 +436,103 @@ function ScheduleContent({
                     match={match}
                     competitionLabel={data.labels[match.id]}
                   />
-                ),
-              )}
+                )
+                return match.id === guideTargetMatchId ? (
+                  <View key={match.id} id="native-reporter-guide-first-match">
+                    {row}
+                  </View>
+                ) : (
+                  row
+                )
+              })}
             </View>
           ))
         ) : (
           <DataState kind="empty" title="没有符合条件的比赛" />
         )}
       </NativeRefreshScroll>
+      {guideArmed && guideBox && (() => {
+        const win = Taro.getWindowInfo()
+        const w = win.windowWidth || 375
+        const h = win.windowHeight || 760
+        const pad = 6
+        const l = Math.max(4, guideBox.left - pad)
+        const t = Math.max(4, guideBox.top - pad)
+        const r = Math.min(w - 4, guideBox.left + guideBox.width + pad)
+        const b = Math.min(h - 4, guideBox.top + guideBox.height + pad)
+        const holeW = Math.max(0, r - l)
+        const holeH = Math.max(0, b - t)
+        const cardWidth = Math.min(w - 48, 460)
+        const cardLeft = Math.round((w - cardWidth) / 2)
+        const placeBelow = b + 250 + 30 <= h
+        const cardStyle = placeBelow
+          ? `left:${cardLeft}px;width:${cardWidth}px;top:${b + 30}px;`
+          : `left:${cardLeft}px;width:${cardWidth}px;bottom:${h - t + 30}px;`
+        const pointerX = Math.max(28, Math.min(w - 28, l + holeW / 2))
+        const pointerStyle = placeBelow
+          ? `left:${pointerX}px;top:${b + 4}px;`
+          : `left:${pointerX}px;top:${t - 16}px;`
+        return (
+          <RootPortal>
+            <View className="native-guide is-ready" style={`height:${h}px;`} catchMove>
+              <View className="native-guide__mask" style={`left:0;top:0;width:${w}px;height:${t}px;`} />
+              <View className="native-guide__mask" style={`left:0;top:${t}px;width:${l}px;height:${holeH}px;`} />
+              <View
+                className="native-guide__mask"
+                style={`left:${l + holeW}px;top:${t}px;width:${Math.max(0, w - l - holeW)}px;height:${holeH}px;`}
+              />
+              <View
+                className="native-guide__mask"
+                style={`left:0;top:${t + holeH}px;width:${w}px;height:${Math.max(0, h - t - holeH)}px;`}
+              />
+              <View
+                className="native-guide__ring"
+                style={`left:${l}px;top:${t}px;width:${holeW}px;height:${holeH}px;`}
+              >
+                <View className="native-guide__pulse" />
+              </View>
+              <Button
+                className="native-guide__target"
+                aria-label="进入信息录入引导"
+                style={`left:${l}px;top:${t}px;width:${holeW}px;height:${holeH}px;`}
+                onClick={() => void openNativeReporterGuidePage()}
+              />
+              <View className="native-guide__layer">
+                <View
+                  className={`native-guide__pointer${placeBelow ? '' : ' is-down'}`}
+                  style={pointerStyle}
+                />
+                <View
+                  className={`native-guide__card native-guide__card--${placeBelow ? 'below' : 'above'}`}
+                  style={cardStyle}
+                >
+                  <View className="native-guide__meta">
+                    <Text className="native-guide__page">信息录入引导 · 1/5</Text>
+                    <Button
+                      className="native-guide__skip"
+                      hoverClass="is-pressed"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        clearReporterGuideArmed()
+                      }}
+                    >
+                      跳过引导
+                    </Button>
+                  </View>
+                  <Text className="native-guide__title">选择一场比赛进入</Text>
+                  <Text className="native-guide__body">
+                    点击高亮的比赛卡片，前往比赛详情页体验开赛、赛况设置与赛果录入。
+                  </Text>
+                  <View className="native-guide__tap">
+                    <View className="native-guide__tap-dot" />
+                    <Text>点击高亮比赛进入</Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+          </RootPortal>
+        )
+      })()}
       {wide && (
         <WideScheduleAside
           primary={primary}
@@ -387,8 +557,13 @@ function ScheduleContent({
               <Button
                 className="native-button native-button--primary"
                 onClick={() => {
+                  const hasSecondary = Boolean(
+                    draft.team || draft.stage || draft.status !== 'all' || draft.primaryOnly,
+                  )
+                  const nextMatches = filterNativeSchedule(data.schedule, draft, primary?.id)
+                  const nextGroups = nativeScheduleDayGroups(nextMatches, draft, today)
                   setFilter(draft)
-                  jumpToDay(draft.date || today)
+                  jumpToDay(draft.date || (hasSecondary ? nextGroups[0]?.[0] || today : today))
                   setFilterOpen(false)
                 }}
               >
@@ -539,7 +714,12 @@ function WideScheduleAside({
         )
         .sort((a, b) => String(a.scheduledStartAt).localeCompare(String(b.scheduledStartAt)))[0]
     : undefined
-  const knockout = schedule.filter((match) => nativeMatchStage(match) === 'KNOCKOUT').length
+  const knockout = schedule.filter(
+    (match) =>
+      match.stageType === 'KNOCKOUT' ||
+      nativeMatchStage(match) === 'KNOCKOUT' ||
+      nativeMatchStage(match).includes('淘汰'),
+  ).length
   return (
     <View className="native-schedule-aside">
       <View className="native-schedule-aside__card">

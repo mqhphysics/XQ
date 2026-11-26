@@ -193,6 +193,7 @@ export class ResultsService {
     dto: ProgressionPreviewDto,
   ) {
     tournamentId = tournamentId.toLowerCase()
+    const targetMatchId = dto.targetMatchId?.toLowerCase()
     const session = await this.auth.requireSession(authorization)
     await this.policy.requireTournamentAdministrator(session, tournamentId)
     return this.prisma.$transaction(
@@ -203,6 +204,7 @@ export class ResultsService {
           tournamentId,
           dto.ruleVersionId,
           false,
+          targetMatchId,
         ),
       { isolationLevel: 'RepeatableRead' },
     )
@@ -489,12 +491,27 @@ export class ResultsService {
     tournamentId: string,
     ruleVersionId: string,
     lock: boolean,
+    targetMatchId?: string,
   ) {
     const { row } = await this.rules(tx, organizationId, tournamentId, ruleVersionId)
     const explicit =
       row.rules && typeof row.rules === 'object' && 'progression' in row.rules
         ? parseProgressionRules(row.rules)
         : null
+    if (targetMatchId) {
+      if (explicit?.slots.some((slot) => slot.targetMatchId === targetMatchId))
+        return this.buildPreview(tx, organizationId, tournamentId, ruleVersionId, lock)
+      const matched = (
+        await this.fallbackPlans(tx, organizationId, tournamentId, row.rules)
+      ).find((plan) => plan.slots.some((slot) => slot.targetMatchId === targetMatchId))
+      if (!matched)
+        throw failure(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          '所选比赛不属于当前规程或默认淘汰赛晋级目标场次',
+          'NO_SOURCE_MATCHES',
+        )
+      return this.buildPreview(tx, organizationId, tournamentId, ruleVersionId, lock, matched, true)
+    }
     const configured = explicit
       ? await this.buildPreview(tx, organizationId, tournamentId, ruleVersionId, lock)
       : null
@@ -520,9 +537,10 @@ export class ResultsService {
       if (changes.length && changes.every((slot) => slot.previousTeamId === null)) return preview
       firstPending ??= preview
     }
+    if (configured && (configured.status !== 'READY' || !firstPending)) return configured
     return (
-      configured ??
       firstPending ??
+      configured ??
       this.buildPreview(tx, organizationId, tournamentId, ruleVersionId, lock)
     )
   }
@@ -845,7 +863,12 @@ export class ResultsService {
     requestId: string,
   ) {
     tournamentId = tournamentId.toLowerCase()
-    dto = { ...dto, ruleVersionId: dto.ruleVersionId.toLowerCase() }
+    const targetMatchId = dto.targetMatchId?.toLowerCase()
+    dto = {
+      ...dto,
+      ruleVersionId: dto.ruleVersionId.toLowerCase(),
+      ...(targetMatchId ? { targetMatchId } : {}),
+    }
     if (
       !idempotencyKey ||
       idempotencyKey.length > 128 ||
@@ -858,6 +881,7 @@ export class ResultsService {
     const route = `/admin/tournaments/${tournamentId}/progression/confirm`
     const command = {
       ruleVersionId: dto.ruleVersionId,
+      ...(targetMatchId ? { targetMatchId } : {}),
       expectedVersion: dto.expectedVersion,
       sourceHash: dto.sourceHash,
       reason: dto.reason.trim(),
@@ -896,6 +920,7 @@ export class ResultsService {
             tournamentId,
             dto.ruleVersionId,
             true,
+            targetMatchId,
           )
           if (preview.sourceHash !== dto.sourceHash)
             throw failure(

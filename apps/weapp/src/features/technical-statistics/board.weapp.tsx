@@ -1,4 +1,4 @@
-import { Button, Text, View } from '@tarojs/components'
+import { Button, ScrollView, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
@@ -31,7 +31,6 @@ import {
 } from './board.logic.weapp'
 import { NativeLineupSort } from './lineup-sort.weapp'
 import { NativeMatchClock } from '../readonly-match/clock.weapp'
-import { NativeCornerIcon } from './corner-icon.weapp'
 import './board.weapp.scss'
 
 type Recorder = ReturnType<typeof useTechnicalRecorder>
@@ -205,21 +204,6 @@ export function NativeTechnicalBoard({
       </View>
       <View className="native-record-match-controls">
         <NativeMatchClock matchId={workspace!.matchId} allowStart={workspace!.canRecord} compact />
-        <Button
-          className="native-record-corner"
-          disabled={!workspace!.canRecord}
-          aria-label={`为${team.shortName || team.name}记录角球，当前${teamTotals.corners}次`}
-          onClick={() => count('CORNER', 'SUCCESS')}
-        >
-          <NativeCornerIcon />
-          <View>
-            <Text>角球 ＋1</Text>
-            <Text>全队 {teamTotals.corners}</Text>
-          </View>
-          {pulse?.key === 'CORNERSUCCESS' && (
-            <View key={pulse.id} className="native-record-key__pulse" />
-          )}
-        </Button>
       </View>
       <View className="native-record-players">
         {onPitch.length ? (
@@ -251,20 +235,31 @@ export function NativeTechnicalBoard({
             </View>
           ))
         ) : (
-          <Text className="native-record-players__empty">暂无球员，记录将计入全队</Text>
+          <Text className="native-record-players__empty">暂无球员，记录将计入球队</Text>
         )}
       </View>
-      <View className="native-record-recent" aria-label="最近 3 条记录">
-        {recent.length ? (
-          recent.map((item, index) => (
-            <Text key={item.id} className={index ? '' : 'is-latest'}>
-              {item.text}
-            </Text>
-          ))
-        ) : (
-          <Text className="is-empty">暂无记录 · 点选球员后点按下方按钮</Text>
-        )}
-      </View>
+      <ScrollView
+        className="native-record-recent"
+        scrollX
+        scrollWithAnimation
+        showScrollbar={false}
+        aria-label="最近操作记录"
+      >
+        <View className="native-record-recent__track">
+          {recent.length ? (
+            recent.map((item, index) => (
+              <View
+                key={item.id}
+                className={`native-record-recent__pill${index ? '' : ' is-latest'}`}
+              >
+                <Text>{item.text}</Text>
+              </View>
+            ))
+          ) : (
+            <Text className="is-empty">暂无记录 · 点选球员后点按下方按钮</Text>
+          )}
+        </View>
+      </ScrollView>
       <View className="native-record-board__rows">
         {rows.map((row) => (
           <View className="native-record-row" key={row.metric}>
@@ -272,27 +267,36 @@ export function NativeTechnicalBoard({
               {row.metric === 'CHANCE' ? '机会' : row.label}
             </Text>
             <View className="native-record-row__keys">
-              {row.buttons.map((button) => (
-                <View
-                  key={button.outcome}
-                  className={`native-record-key ${keyTone(button)}`}
-                  role="button"
-                  aria-label={`${row.label}${button.label}，当前${totals[button.field]}次`}
-                  aria-disabled={!workspace!.canRecord}
-                  hoverClass={workspace!.canRecord ? 'is-pressed' : 'none'}
-                  hoverStartTime={0}
-                  hoverStayTime={70}
-                  onClick={() => {
-                    if (workspace!.canRecord) count(row.metric, button.outcome)
-                  }}
-                >
-                  <Text className="native-record-key__label">{button.label}</Text>
-                  <Text className="native-record-key__count">{totals[button.field]}</Text>
-                  {pulse?.key === row.metric + button.outcome && (
-                    <View key={pulse.id} className="native-record-key__pulse" />
-                  )}
-                </View>
-              ))}
+              {row.buttons.map((button) => {
+                const buttonMetric = button.metric || row.metric
+                const buttonCount =
+                  buttonMetric === 'CORNER' ? teamTotals[button.field] : totals[button.field]
+                return (
+                  <View
+                    key={`${buttonMetric}-${button.outcome}`}
+                    className={`native-record-key ${keyTone(button)}`}
+                    role="button"
+                    aria-label={`${buttonMetric === 'CORNER' ? '球队角球' : row.label + button.label}，当前${buttonCount}次`}
+                    aria-disabled={!workspace!.canRecord}
+                    hoverClass={workspace!.canRecord ? 'is-pressed' : 'none'}
+                    hoverStartTime={0}
+                    hoverStayTime={70}
+                    onClick={() => {
+                      if (workspace!.canRecord) count(buttonMetric, button.outcome)
+                    }}
+                  >
+                    <Text
+                      className={`native-record-key__label${button.label.length >= 4 ? ' is-long' : ''}`}
+                    >
+                      {button.label}
+                    </Text>
+                    <Text className="native-record-key__count">{buttonCount}</Text>
+                    {pulse?.key === buttonMetric + button.outcome && (
+                      <View key={pulse.id} className="native-record-key__pulse" />
+                    )}
+                  </View>
+                )
+              })}
             </View>
           </View>
         ))}

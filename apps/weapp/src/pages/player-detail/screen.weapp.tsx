@@ -1,4 +1,7 @@
-import { NativeContentPager } from '../../components/native-navigation/content-pager.weapp'
+import {
+  NativeContentPager,
+  measureNativeContent,
+} from '../../components/native-navigation/content-pager.weapp'
 import { Button, Text, View } from '@tarojs/components'
 import Taro, { getCurrentInstance } from '@tarojs/taro'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -6,9 +9,7 @@ import { useNativeRefreshTask } from '../../features/product/native-refresh.weap
 import { PublicShell } from '../../components/public-shell'
 import { DataState } from '../../components/public-ui'
 import { PostCard, TeamCrest } from '../../components/product-ui'
-import { NativeMatchRow } from '../../components/native-match-row/index.weapp'
-import { leagueShortDate } from '../../features/product/league-time'
-import { nativeMatchDate } from '../readonly-schedule/native-schedule.logic.weapp'
+import { NativeEntitySchedule } from '../../components/native-ui/entity-schedule.weapp'
 import {
   NativeDetailTabs,
   NativeFacts,
@@ -16,7 +17,9 @@ import {
   NativeStats,
 } from '../../components/native-navigation/profile-parts.weapp'
 import { useNativeRouteState } from '../../features/native-navigation/index.weapp'
-import { productRepository, peekNativeProduct } from '../../features/product/product.repository'
+import { peekNativeProduct } from '../../features/product/product.repository'
+import { formatPlayerAppearance } from '../../features/product/entity-tournaments.logic'
+import { loadNativePlayerDetail } from '../../features/product/entity-tournaments.weapp'
 import { footLabel, positionLabel } from '../../features/product/product.format'
 import { openTeam } from '../../features/product/team-navigation'
 import { openPost } from '../../features/product/post-navigation'
@@ -32,33 +35,6 @@ import {
 } from '../../features/getting-started/flow.logic.weapp'
 
 const tabs = ['数据', '赛程', '动态', '资料']
-
-function PlayerSchedule({ matches }: { matches: PlayerDetailResponse['recentMatches'] }) {
-  const byDay = new Map<string, PlayerDetailResponse['recentMatches']>()
-  const kickoff = (match: PlayerDetailResponse['recentMatches'][number]) =>
-    Date.parse(match.scheduledStartAt ?? '') || 0
-  for (const match of [...matches].sort((a, b) => kickoff(b) - kickoff(a))) {
-    const day = nativeMatchDate(match.scheduledStartAt)
-    const group = byDay.get(day) ?? []
-    group.push(match)
-    byDay.set(day, group)
-  }
-  if (!byDay.size) return <Text className="native-profile-copy">暂无赛程</Text>
-  return (
-    <>
-      {[...byDay].map(([day, fixtures]) => (
-        <View key={day}>
-          <Text className="native-profile-section-title">
-            {day === 'TBD' ? '日期待定' : leagueShortDate(fixtures[0]!.scheduledStartAt)}
-          </Text>
-          {fixtures.map((match) => (
-            <NativeMatchRow key={match.id} match={match} />
-          ))}
-        </View>
-      ))}
-    </>
-  )
-}
 
 export default function NativePlayerScreen({
   playerId: suppliedPlayer,
@@ -78,6 +54,8 @@ export default function NativePlayerScreen({
   const [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0),
     [editing, setEditing] = useState(false)
+  const [resolvedTournamentId, setResolvedTournamentId] = useState(tournamentId)
+  const activeTournamentId = resolvedTournamentId || tournamentId
   const user = useNativeCurrentUser()
   const ownPlayer = ownsNativePlayer(user, player)
   const loadSequence = useRef(0)
@@ -96,10 +74,12 @@ export default function NativePlayerScreen({
   const load = useCallback(async () => {
     const ticket = ++loadSequence.current
     try {
-      const value = await productRepository.getPlayer(playerId, tournamentId)
+      const value = await loadNativePlayerDetail(playerId, tournamentId || undefined)
       if (ticket === loadSequence.current) {
-        setPlayer(value)
+        setPlayer(value.detail)
+        setResolvedTournamentId(value.tournamentId || tournamentId)
         setError('')
+        Taro.nextTick(measureNativeContent)
       }
     } catch (issue) {
       if (ticket === loadSequence.current)
@@ -114,7 +94,12 @@ export default function NativePlayerScreen({
     }
   }, [load])
   return (
-    <PublicShell active="data" showBack tournamentId={tournamentId} nativeBackTitle="球员详情">
+    <PublicShell
+      active="data"
+      showBack
+      tournamentId={activeTournamentId}
+      nativeBackTitle="球员详情"
+    >
       {!player && !error && <DataState kind="loading" title="正在读取球员档案" />}
       {error && (
         <DataState
@@ -130,7 +115,7 @@ export default function NativePlayerScreen({
             <View className="native-profile-portrait">
               <NativePlayerFace
                 playerId={player.id}
-                tournamentId={tournamentId}
+                tournamentId={activeTournamentId}
                 name={player.displayName}
                 avatarUrl={player.avatarUrl}
                 portraitUrl={player.portraitUrl}
@@ -147,7 +132,7 @@ export default function NativePlayerScreen({
               {player.team && (
                 <Button
                   className="native-player-team"
-                  onClick={() => void openTeam(player.team!.id, tournamentId)}
+                  onClick={() => void openTeam(player.team!.id, activeTournamentId)}
                 >
                   <TeamCrest team={player.team} interactive={false} size="small" />
                   <Text>{player.team.name}</Text>
@@ -178,7 +163,17 @@ export default function NativePlayerScreen({
                   <Text className="native-profile-copy">暂无球员动态</Text>
                 )}
               </>,
-              <PlayerSchedule matches={player.recentMatches} />,
+              <NativeEntitySchedule
+                entityKey={`player:${playerId}`}
+                matches={player.recentMatches}
+                active={tab === 1}
+                emptyText="暂无赛程"
+                perspectiveTeamIds={player.team ? [player.team.id] : []}
+                renderMeta={(match) => ({
+                  appearanceLabel: formatPlayerAppearance(match),
+                  appearanceTeamId: match.playerTeamId ?? player.team?.id ?? null,
+                })}
+              />,
               <>
                 <NativeStats
                   values={[
@@ -232,7 +227,7 @@ export default function NativePlayerScreen({
             <NativeSelfPlayerDialog
               playerId={playerId}
               user={user}
-              tournamentId={tournamentId}
+              tournamentId={activeTournamentId}
               onClose={() => setEditing(false)}
               onSaved={() => setAttempt((value) => value + 1)}
             />

@@ -9,12 +9,19 @@ export const IDENTITY_KINDS = [
   'TEAM_COACH',
   'MATCH_REPORTER',
   'TOURNAMENT_ADMIN',
+  'OTHER',
 ] as const
 export type IdentityKind = (typeof IDENTITY_KINDS)[number]
 
 export class IdentityApplicationDto {
   @IsIn(IDENTITY_KINDS)
   kind!: IdentityKind
+
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @Length(1, 80)
+  customTitle?: string
 
   @IsOptional()
   @IsString()
@@ -27,8 +34,27 @@ export class IdentityApplicationDto {
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @Length(8, 1000)
+  @Length(2, 1000)
   message!: string
+}
+
+export class HandoverIdentityApplicationDto {
+  @ApiProperty({ enum: ['ACCEPT', 'DECLINE'] })
+  @IsIn(['ACCEPT', 'DECLINE'])
+  decision!: 'ACCEPT' | 'DECLINE'
+
+  @ApiProperty({ minimum: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number
+
+  @ApiProperty({ required: false, maxLength: 500 })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string
 }
 
 export class IdentityReviewDto {

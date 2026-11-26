@@ -7,5 +7,6 @@ import { TechnicalStatisticsService } from './technical-statistics.service'
   imports: [AuthModule, MatchReportModule],
   controllers: [TechnicalStatisticsController],
   providers: [TechnicalStatisticsService],
+  exports: [TechnicalStatisticsService],
 })
 export class TechnicalStatisticsModule {}

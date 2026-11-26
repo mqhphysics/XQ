@@ -1,0 +1,98 @@
+/* Render-layer pan + transform gesture handler for NativeImageCropper (ES5 WXS). */
+var st = {
+  active: false,
+  startX: 0,
+  startY: 0,
+  baseX: 0,
+  baseY: 0,
+  panX: 0,
+  panY: 0,
+  sync: ''
+}
+
+function num(v, fallback) {
+  if (v === undefined || v === null || v === '') return fallback
+  var n = parseFloat(v)
+  return !isNaN(n) ? n : fallback
+}
+
+function clampVal(v, mn, mx) {
+  if (v < mn) return mn
+  if (v > mx) return mx
+  return v
+}
+
+function clampPan(nx, ny, cos, sin, au, av) {
+  var u = clampVal(nx * cos + ny * sin, -au, au)
+  var v = clampVal(-nx * sin + ny * cos, -av, av)
+  return {
+    x: Math.round((u * cos - v * sin) * 100) / 100,
+    y: Math.round((u * sin + v * cos) * 100) / 100
+  }
+}
+
+function touchPoint(event) {
+  var list = event.touches && event.touches.length ? event.touches : event.changedTouches
+  return list && list.length ? list[0] : null
+}
+
+function start(event, owner) {
+  var ins = event.instance
+  var ds = ins.getDataset()
+  if (ds.busy === '1') return
+  var sync = ds.sync === undefined ? '' : '' + ds.sync
+  if (st.sync !== sync) {
+    st.panX = num(ds.panx, 0)
+    st.panY = num(ds.pany, 0)
+    st.sync = sync
+  }
+  var t = touchPoint(event)
+  if (!t) return
+  st.active = true
+  st.startX = t.clientX
+  st.startY = t.clientY
+  st.baseX = st.panX
+  st.baseY = st.panY
+}
+
+function move(event, owner) {
+  if (!st.active) return
+  var ins = event.instance
+  var ds = ins.getDataset()
+  if (ds.busy === '1') return
+  var t = touchPoint(event)
+  if (!t) return
+  var nx = st.baseX + (t.clientX - st.startX)
+  var ny = st.baseY + (t.clientY - st.startY)
+  var cos = num(ds.cos, 1)
+  var sin = num(ds.sin, 0)
+  var au = num(ds.au, 0)
+  var av = num(ds.av, 0)
+  var clamped = clampPan(nx, ny, cos, sin, au, av)
+  st.panX = clamped.x
+  st.panY = clamped.y
+  var rot = num(ds.rot, 0)
+  var flip = num(ds.flip, 1)
+  ins.setStyle({
+    transform:
+      'translate3d(' +
+      clamped.x +
+      'px,' +
+      clamped.y +
+      'px,0) rotate(' +
+      rot +
+      'deg) scaleX(' +
+      flip +
+      ')'
+  })
+}
+
+function end(event, owner) {
+  st.active = false
+}
+
+module.exports = {
+  start: start,
+  move: move,
+  end: end
+}

@@ -1,5 +1,5 @@
 import { Button, Text, View } from '@tarojs/components'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { TeamCrest } from '../product-ui'
 import { NativeDialog } from './index.weapp'
 import { request } from '../../features/product/product.repository'
@@ -24,6 +24,7 @@ export function NativePlayerPortrait({
   color,
   keeper = false,
   empty = false,
+  badges,
 }: {
   player: {
     id?: string
@@ -34,6 +35,7 @@ export function NativePlayerPortrait({
   color: string
   keeper?: boolean
   empty?: boolean
+  badges?: ReactNode
 }) {
   return (
     <View className="native-pitch-portrait">
@@ -52,6 +54,7 @@ export function NativePlayerPortrait({
         )}
       </View>
       {!empty && <Text className="native-pitch-player__number">{player.shirtNumber || '·'}</Text>}
+      {!empty && badges}
     </View>
   )
 }
@@ -76,15 +79,25 @@ export function NativeLineups({ match }: { match: MatchExperienceResponse }) {
   const sides = [match.homeTeam, match.awayTeam].map((team, side) => {
     const lineup = match.lineups.find((item) => item.team.id === team?.id)
     const groups = lineup ? lineupGroups(lineup) : { starters: [], substitutes: [] }
+    const events = collectPlayerEvents(match.events, team?.id || '')
     return {
       team,
       side,
       lineup,
       ...groups,
-      display: createLineupDisplay(groups.starters),
-      events: collectPlayerEvents(match.events, team?.id || ''),
+      display: createLineupDisplay(groups.starters, !lineup?.formation, events),
+      events,
     }
   })
+  const sideColor = (side: number) => {
+    const team = sides[side]?.team
+    return team?.primaryColor &&
+      (side === 0 || team.primaryColor !== sides[0]?.team?.primaryColor)
+      ? team.primaryColor
+      : side
+        ? '#2c5bb8'
+        : '#bf3a32'
+  }
   const selectedSide = sides.find((side) => side.lineup?.players.some((p) => p.id === selected?.id))
   const details = selected ? playerEventDetails(selectedSide?.events.get(selected.id)) : []
   return (
@@ -92,11 +105,23 @@ export function NativeLineups({ match }: { match: MatchExperienceResponse }) {
       <View className="native-lineup-note native-lineup-note--teams">
         {sides.map(({ team, lineup, side }) => (
           <View key={side}>
+            {side === 0 && (
+              <View
+                className="native-lineup-team-dot"
+                style={`background-color:${sideColor(side)};`}
+              />
+            )}
             <TeamCrest team={team} size="small" interactive={false} />
             <Text>
               {team?.shortName || team?.name || '待定'}
               {lineup?.formation ? ` · ${lineup.formation}` : ''}
             </Text>
+            {side === 1 && (
+              <View
+                className="native-lineup-team-dot"
+                style={`background-color:${sideColor(side)};`}
+              />
+            )}
           </View>
         ))}
       </View>
@@ -104,11 +129,14 @@ export function NativeLineups({ match }: { match: MatchExperienceResponse }) {
         <View className="native-pitch-border" />
         <View className="native-pitch-midline" />
         <View className="native-pitch-circle" />
+        <View className="native-pitch-spot" />
         <View className="native-pitch-penalty native-pitch-penalty--top" />
         <View className="native-pitch-penalty native-pitch-penalty--bottom" />
         <View className="native-pitch-goal native-pitch-goal--top" />
         <View className="native-pitch-goal native-pitch-goal--bottom" />
-        {sides.map(({ team, side, display, events }) => (
+        <View className="native-pitch-penalty-spot native-pitch-penalty-spot--top" />
+        <View className="native-pitch-penalty-spot native-pitch-penalty-spot--bottom" />
+        {sides.map(({ side, display, events }) => (
           <View key={side}>
             {!display.players.length && (
               <Text className={`native-pitch-unavailable native-pitch-unavailable--${side}`}>
@@ -126,17 +154,10 @@ export function NativeLineups({ match }: { match: MatchExperienceResponse }) {
                 <NativePlayerPortrait
                   player={player}
                   keeper={lane === 'GOALKEEPER'}
-                  color={
-                    team?.primaryColor &&
-                    (side === 0 || team.primaryColor !== sides[0]?.team?.primaryColor)
-                      ? team.primaryColor
-                      : side
-                        ? '#375eac'
-                        : '#af493d'
-                  }
+                  color={sideColor(side)}
+                  badges={<PlayerBadges events={events.get(player.id)} />}
                 />
                 <Text className="native-pitch-player__name">{player.displayName}</Text>
-                <PlayerBadges events={events.get(player.id)} />
               </Button>
             ))}
           </View>
@@ -237,22 +258,28 @@ function PlayerBadges({ events }: { events: PlayerMatchEvents | undefined }) {
       redCards: 'RED_CARD',
       on: 'ON',
       off: 'OFF',
-    }
+    } as const
   return (
     <>
-      <View className="native-pitch-events native-pitch-events--scores">
-        {scores.map((event) => (
-          <NativeMatchIcon key={event.id} kind={kind[event.kind]} />
-        ))}
-      </View>
-      <View className="native-pitch-events native-pitch-events--discipline">
-        {discipline.map((event) => (
-          <View className="native-pitch-event" key={event.id}>
-            <NativeMatchIcon kind={kind[event.kind]} />
-            {(event.kind === 'on' || event.kind === 'off') && <Text>{event.minute}</Text>}
-          </View>
-        ))}
-      </View>
+      {scores.length > 0 && (
+        <View className="native-pitch-events native-pitch-events--scores">
+          {scores.map((event) => (
+            <View className="native-pitch-score-badge" key={event.id}>
+              <NativeMatchIcon kind={kind[event.kind]} />
+            </View>
+          ))}
+        </View>
+      )}
+      {discipline.length > 0 && (
+        <View className="native-pitch-events native-pitch-events--discipline">
+          {discipline.map((event) => (
+            <View className="native-pitch-event" key={event.id}>
+              <NativeMatchIcon kind={kind[event.kind]} />
+              {(event.kind === 'on' || event.kind === 'off') && <Text>{event.minute}</Text>}
+            </View>
+          ))}
+        </View>
+      )}
     </>
   )
 }

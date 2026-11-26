@@ -59,6 +59,40 @@ export function validateReportFields(
     throw new ReportRuleError('点球大战仅用于正常完赛、常规比分持平的淘汰赛')
   if (hasHomePenalty && Number(fields.homePenaltyScore) === Number(fields.awayPenaltyScore))
     throw new ReportRuleError('点球大战必须决出胜负')
+  if (fields.penaltyRounds !== undefined && (!Number.isInteger(fields.penaltyRounds) || fields.penaltyRounds < 1 || fields.penaltyRounds > 30))
+    throw new ReportRuleError('点球大战轮次须为 1–30 轮')
+  if (fields.penaltyKicks?.length) {
+    if (
+      fields.outcome !== 'FINISHED' ||
+      !context.isKnockout ||
+      Number(fields.homeScore) !== Number(fields.awayScore)
+    )
+      throw new ReportRuleError('点球大战明细仅用于常规比分持平的淘汰赛')
+    const seenKicks = new Set<string>()
+    let homeScored = 0
+    let awayScored = 0
+    for (const kick of fields.penaltyKicks) {
+      if (!Number.isInteger(kick.round) || kick.round < 1 || kick.round > 30)
+        throw new ReportRuleError('点球轮次无效')
+      if (!['HOME', 'AWAY'].includes(kick.side) || !['SCORED', 'MISSED'].includes(kick.outcome))
+        throw new ReportRuleError('点球明细选项无效')
+      const key = `${kick.round}:${kick.side}`
+      if (seenKicks.has(key)) throw new ReportRuleError('点球大战同一轮同一方不能重复录入')
+      seenKicks.add(key)
+      const sidePlayers = kick.side === 'HOME' ? context.homePlayerIds : context.awayPlayerIds
+      if (kick.playerId && !sidePlayers.has(kick.playerId))
+        throw new ReportRuleError('点球主罚球员必须来自本场对应球队锁定名单')
+      if (kick.outcome === 'SCORED') {
+        if (kick.side === 'HOME') homeScored += 1
+        else awayScored += 1
+      }
+    }
+    if (
+      hasHomePenalty &&
+      (homeScored > Number(fields.homePenaltyScore) || awayScored > Number(fields.awayPenaltyScore))
+    )
+      throw new ReportRuleError('点球明细命中次数超过点球总比分，请核对')
+  }
   if (
     requireResult &&
     context.isKnockout &&
@@ -211,6 +245,19 @@ export function canonicalFields(fields: ReportFieldsDto) {
     awayScore: fields.awayScore,
     homePenaltyScore: fields.homePenaltyScore,
     awayPenaltyScore: fields.awayPenaltyScore,
+    ...(fields.penaltyRounds !== undefined ? { penaltyRounds: fields.penaltyRounds } : {}),
+    ...(fields.penaltyKicks !== undefined
+      ? {
+          penaltyKicks: [...fields.penaltyKicks]
+            .sort((a, b) => a.round - b.round || a.side.localeCompare(b.side))
+            .map((kick) => ({
+              round: kick.round,
+              side: kick.side,
+              outcome: kick.outcome,
+              playerId: kick.playerId || '',
+            })),
+        }
+      : {}),
     outcome: fields.outcome,
     notes: fields.notes,
     events: [...fields.events]

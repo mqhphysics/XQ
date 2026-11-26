@@ -2,7 +2,6 @@ import type { HomeResponse, MatchSummary } from '../../features/product/product.
 import type { Catalog } from '../../features/campus/campus.repository.h5'
 import { formatDate, formatTime } from '../../features/product/product.format.weapp.ts'
 import {
-  focusCardGender,
   focusFinished,
   knockoutRoundLabel,
   selectFocusCards,
@@ -15,7 +14,6 @@ const time = (m: MatchSummary) =>
   m.scheduledStartAt && Number.isFinite(Date.parse(m.scheduledStartAt))
     ? Date.parse(m.scheduledStartAt)
     : 0
-const gender = focusCardGender
 export function nativeFocusValue(match: MatchSummary) {
   return scored(match)
     ? `${match.homeScore} : ${match.awayScore}`
@@ -43,12 +41,25 @@ function nativeFocusRound(match: NativeFocusMatch) {
   if (round) return `第${round}轮`
   return '比赛'
 }
+function extractCupName(match: NativeFocusMatch, tournamentName = ''): string {
+  if (match.focusCupName?.trim()) return match.focusCupName.trim()
+  if (match.cupName?.trim()) return match.cupName.trim()
+  const explicit = tournamentName.trim() || match.tournamentName?.trim() || ''
+  if (explicit) {
+    return explicit
+      .split('·')[0]!
+      .replace(/（[男女]足）$/, '')
+      .replace(/^\d{4}\s*/, '')
+      .trim()
+  }
+  return match.title.match(/[\u4e00-\u9fa5]{2,6}杯/)?.[0] || ''
+}
 export function nativeFocusLabel(match: NativeFocusMatch, tournamentName = '') {
   const round = nativeFocusRound(match)
-    .replace(/^(?:男足|女足)(?=决赛$)/, '')
+    .replace(/^(?:男足|女足)\s*/, '')
     .replace(/^小组([A-Z])/, '$1组')
-  const type = gender(match.focusGender || tournamentName || match.title)
-  return `${type === 'MEN' ? '男足 · ' : type === 'WOMEN' ? '女足 · ' : ''}${round}`
+  const cup = extractCupName(match, tournamentName)
+  return cup ? `${cup} · ${round}` : round
 }
 export function nativeAnnouncements(home: HomeResponse) {
   const unique = new Map(

@@ -158,13 +158,16 @@ export const productRepository = {
   },
 
   uploadAvatar: async (dataUrl: string) => {
+    const { uploadDataUrlIfNeeded } = await import('../native-social/image-transfer.weapp')
+    const payload = await uploadDataUrlIfNeeded(dataUrl)
     const result = await request<{
       user: AuthUser
       avatar: { avatarUrl: string }
       publicationState?: 'PENDING_REVIEW'
     }>('/me/avatar', {
       method: 'PUT',
-      data: { dataUrl },
+      data: payload.imageUploadId ? { imageUploadId: payload.imageUploadId } : { dataUrl },
+      timeout: 15000,
     })
     refreshStoredUser(result.user)
     return result
@@ -432,6 +435,8 @@ interface RequestOptions {
   anonymousRead?: boolean
   /** Warm the cache only: allowed before login for viewer-independent public reads. */
   prefetch?: boolean
+  /** Request timeout override in milliseconds (clamped by cloud container up to 15000). */
+  timeout?: number
 }
 
 /**
@@ -660,7 +665,7 @@ async function fetchProduct<T>(
     method,
     data: options.data,
     header: requestHeaders(session, options, cached?.etag),
-    timeout: 8000,
+    timeout: options.timeout ?? 8000,
   }).catch((error: unknown) => {
     const cloudFailure = cloudApiFailureMessage(error)
     if (cloudFailure) throw new ProductApiError(cloudFailure, 0)
@@ -718,7 +723,8 @@ async function fetchProduct<T>(
       Taro.getEnv() === Taro.ENV_TYPE.WEAPP &&
       /^\/me\/getting-started\/(?:match|complete)$/.test(path)
     ) &&
-    !/^\/matches\/[^/]+\/technical-statistics$/.test(path)
+    !/^\/matches\/[^/]+\/technical-statistics$/.test(path) &&
+    !/^\/matches\/[^/]+\/official-sheets\/uploads\//.test(path)
   ) {
     // Read telemetry does not mutate visible data or invalidate every cached page.
     // Keep cached pages renderable (no blank tab after an action); awaited reads refetch.

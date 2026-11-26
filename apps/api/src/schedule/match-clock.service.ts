@@ -14,10 +14,12 @@ import { AccessPolicyService } from '../auth/access-policy.service'
 import { requireActiveReporter } from '../campus/reporter-quality.service'
 import { ApiHttpException } from '../common/api-http.exception'
 import type { Prisma } from '../generated/prisma/client'
+import type { UpdateMatchLiveStateDto } from './match-clock.dto'
 import {
   AUTO_START_GRACE_MS,
   clockAdministrator,
   clockStartPermission,
+  clockStreamPermission,
   matchClockView,
   type ClockMatch,
 } from './match-clock.logic'
@@ -83,15 +85,24 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
     if (!match) throw failure(404, '比赛不存在')
     const now = this.clockNow()
     let permitted = clockStartPermission(session, match, now)
-    if (permitted && session && !clockAdministrator(session, match)) {
+    let streamPermitted = clockStreamPermission(session, match)
+    if ((permitted || streamPermitted) && session && !clockAdministrator(session, match)) {
       try {
         await requireActiveReporter(this.prisma, organizationId, session.userId)
       } catch (error) {
-        if (error instanceof ApiHttpException && error.getStatus() === 403) permitted = false
-        else throw error
+        if (error instanceof ApiHttpException && error.getStatus() === 403) {
+          permitted = false
+          streamPermitted = false
+        } else throw error
       }
     }
-    return matchClockView(match, await this.rules(this.prisma, match), now, permitted)
+    return matchClockView(
+      match,
+      await this.rules(this.prisma, match),
+      now,
+      permitted,
+      streamPermitted,
+    )
   }
   async start(
     authorization: string | undefined,
@@ -151,18 +162,32 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
       if (previous) {
         if (previous.requestHash !== requestHash)
           throw failure(409, '开始比赛的请求编号已用于其他操作')
-        return matchClockView(match, rules, now, false)
+        const streamPermitted = clockStreamPermission(fresh, match)
+        return matchClockView(
+          match,
+          rules,
+          now,
+          clockStartPermission(fresh, match, now),
+          streamPermitted,
+        )
       }
       if (['DRAFT', 'CANCELLED', 'POSTPONED'].includes(match.status))
         throw failure(403, '比赛未发布、已延期或取消，不能开始计时')
-      const initial = matchClockView(match, rules, now, clockStartPermission(fresh, match, now))
+      const permitted = clockStartPermission(fresh, match, now)
+      const streamPermitted = clockStreamPermission(fresh, match)
+      const initial = matchClockView(match, rules, now, permitted, streamPermitted)
       if (initial.startSource === 'PENDING' && initial.phase !== 'FINISHED' && !initial.canStart)
         throw failure(403, '比赛开始前30分钟才能手动开始')
       let changed = match
       if (initial.canStart) {
         changed = await tx.match.update({
           where: { id: match.id },
-          data: { actualStartedAt: new Date(now), status: 'LIVE' },
+          data: {
+            actualStartedAt: new Date(now),
+            status: 'LIVE',
+            livePhase: 'FIRST_HALF',
+            livePhaseChangedAt: new Date(now),
+          },
         })
         await tx.auditLog.create({
           data: {
@@ -173,20 +198,239 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
             action: 'MATCH_CLOCK_STARTED',
             targetType: 'Match',
             targetId: match.id,
-            afterSummary: { startedAt: new Date(now).toISOString(), startSource: 'MANUAL' },
+            afterSummary: {
+              startedAt: new Date(now).toISOString(),
+              startSource: 'MANUAL',
+              livePhase: 'FIRST_HALF',
+            },
             requestId,
             source: 'MATCH_CLOCK',
-            reason: '现场确认比赛开始',
+            reason: '现场确认比赛开始（上半场）',
           },
         })
       }
-      const response = matchClockView(changed, rules, now, false)
+      const nextPermitted = clockStartPermission(fresh, changed, now)
+      const nextStreamPermitted = clockStreamPermission(fresh, changed)
+      const response = matchClockView(changed, rules, now, nextPermitted, nextStreamPermitted)
       await tx.idempotencyRecord.create({
         data: {
           organizationId: session.organizationId,
           userId: session.userId,
           route,
           idempotencyKey: clientActionId,
+          requestHash,
+          responseBody: response as unknown as Prisma.InputJsonValue,
+          expiresAt: new Date(now + 86400000),
+        },
+      })
+      return response
+    })
+  }
+  async updateLiveState(
+    authorization: string | undefined,
+    matchId: string,
+    input: UpdateMatchLiveStateDto,
+    requestId: string,
+  ) {
+    if (
+      input.phase === undefined &&
+      input.liveStreamUrl === undefined &&
+      input.startedAt === undefined &&
+      !input.resetToScheduled
+    ) {
+      throw badRequest('请提供要更新的比赛阶段、开赛时间或直播网址')
+    }
+    const session = await this.auth.requireSession(authorization)
+    const route = `POST /matches/${matchId}/live-state`
+    const requestHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          organizationId: session.organizationId,
+          matchId,
+          phase: input.phase ?? null,
+          startedAt: input.startedAt ?? null,
+          resetToScheduled: Boolean(input.resetToScheduled),
+          liveStreamUrl: input.liveStreamUrl === undefined ? '__OMIT__' : input.liveStreamUrl,
+        }),
+      )
+      .digest('hex')
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM matches WHERE id=${matchId}::uuid AND organization_id=${session.organizationId}::uuid FOR UPDATE`
+      const match = await tx.match.findFirst({
+        where: { id: matchId, organizationId: session.organizationId },
+      })
+      if (!match) throw failure(404, '比赛不存在')
+      const member = await tx.organizationMembership.findFirst({
+        where: {
+          organizationId: session.organizationId,
+          userId: session.userId,
+          status: 'ACTIVE',
+          user: { status: 'ACTIVE' },
+          organization: { status: 'ACTIVE' },
+        },
+        select: { id: true },
+      })
+      if (!member) throw failure(403, '账号或组织已不可用')
+      const roles = await tx.roleAssignment.findMany({
+        where: {
+          userId: session.userId,
+          revokedAt: null,
+          grantedAt: { lte: new Date() },
+          OR: [
+            { organizationId: session.organizationId },
+            { organizationId: null, role: 'PLATFORM_ADMIN' },
+          ],
+        },
+        select: { role: true, scopeType: true, scopeId: true },
+      })
+      const fresh = { ...session, user: { ...session.user, roles } }
+      await new AccessPolicyService(tx as PrismaService).requireMatchReporter(fresh, matchId)
+      const administrator = clockAdministrator(fresh, match)
+      if (!administrator) await requireActiveReporter(tx, session.organizationId, session.userId)
+      const now = this.clockNow(),
+        rules = await this.rules(tx, match)
+      const previous = await tx.idempotencyRecord.findUnique({
+        where: {
+          userId_route_idempotencyKey: {
+            userId: session.userId,
+            route,
+            idempotencyKey: input.clientActionId,
+          },
+        },
+      })
+      if (previous) {
+        if (previous.requestHash !== requestHash)
+          throw failure(409, '更新比赛实时状态的请求编号已用于其他操作')
+        return matchClockView(
+          match,
+          rules,
+          now,
+          clockStartPermission(fresh, match, now),
+          clockStreamPermission(fresh, match),
+        )
+      }
+      if (['DRAFT', 'CANCELLED', 'POSTPONED'].includes(match.status))
+        throw failure(403, '比赛未发布、已延期或取消，不能修改实时状态')
+      if (match.status === 'FINISHED' || match.actualEndedAt)
+        throw failure(403, '比赛已结束，不能再修改实时阶段或直播状态')
+
+      const canManagePhase = clockStartPermission(fresh, match, now)
+      if (
+        (input.phase !== undefined || input.startedAt !== undefined || input.resetToScheduled) &&
+        !canManagePhase
+      )
+        throw failure(403, '比赛开始前30分钟内才能控制开赛或切换比赛阶段')
+
+      const nowDate = new Date(now)
+      const data: Prisma.MatchUpdateInput = {}
+      if (input.resetToScheduled) {
+        if (input.phase !== undefined || input.startedAt !== undefined) {
+          throw badRequest('取消开赛时不能同时设置比赛阶段或实际开赛时间')
+        }
+        if (match.confirmedReportVersion !== null) {
+          throw failure(409, '比赛已有已确认赛果，不能恢复待开赛')
+        }
+        const autoStartsAt = match.scheduledStartAt
+          ? match.scheduledStartAt.getTime() + AUTO_START_GRACE_MS
+          : null
+        if (autoStartsAt !== null && now >= autoStartsAt) {
+          throw badRequest('已过计划开赛时间，请直接调整实际开赛时间，或联系赛事管理员调整排期')
+        }
+        data.status = 'SCHEDULED'
+        data.actualStartedAt = null
+        data.livePhase = null
+        data.livePhaseChangedAt = null
+      } else {
+        let nextActualStartedAt: Date | undefined
+        if (input.startedAt !== undefined) {
+          const startedDate = new Date(input.startedAt)
+          if (Number.isNaN(startedDate.getTime())) {
+            throw badRequest('实际开赛时间格式无效')
+          }
+          if (startedDate.getTime() > now + 60_000) {
+            throw badRequest('实际开赛时间不能晚于当前时间')
+          }
+          const referenceTime = match.scheduledStartAt?.getTime() ?? now
+          if (Math.abs(startedDate.getTime() - referenceTime) > 24 * 3600_000) {
+            throw badRequest('实际开赛时间不能偏离计划开赛时间超过24小时')
+          }
+          nextActualStartedAt = startedDate
+          data.actualStartedAt = startedDate
+          if (match.status === 'SCHEDULED') {
+            data.status = 'LIVE'
+          }
+          if (!match.livePhase && input.phase === undefined) {
+            data.livePhase = 'FIRST_HALF'
+            data.livePhaseChangedAt = startedDate
+          } else if (match.livePhase === 'FIRST_HALF' && input.phase === undefined) {
+            data.livePhaseChangedAt = startedDate
+          }
+        }
+        if (input.phase !== undefined) {
+          data.livePhase = input.phase
+          data.livePhaseChangedAt =
+            input.phase === 'FIRST_HALF' && nextActualStartedAt ? nextActualStartedAt : nowDate
+          if (match.status === 'SCHEDULED') {
+            data.status = 'LIVE'
+          }
+          if (!match.actualStartedAt && !nextActualStartedAt) {
+            data.actualStartedAt = nowDate
+          }
+        }
+      }
+      if (input.liveStreamUrl !== undefined) {
+        data.liveStreamUrl = input.liveStreamUrl
+        data.liveStreamUpdatedAt = nowDate
+      }
+      const changed = await tx.match.update({
+        where: { id: match.id },
+        data,
+      })
+      await tx.auditLog.create({
+        data: {
+          organizationId: session.organizationId,
+          actorType: administrator ? 'ADMIN' : 'MATCH_REPORTER',
+          actorUserId: session.userId,
+          actorRoleSnapshot: roles.map((role) => ({ ...role })),
+          action: 'MATCH_LIVE_STATE_UPDATED',
+          targetType: 'Match',
+          targetId: match.id,
+          beforeSummary: {
+            status: match.status,
+            livePhase: match.livePhase,
+            liveStreamUrl: match.liveStreamUrl,
+          },
+          afterSummary: {
+            status: changed.status,
+            livePhase: changed.livePhase,
+            liveStreamUrl: changed.liveStreamUrl,
+          },
+          requestId,
+          source: 'MATCH_CLOCK',
+          reason: input.resetToScheduled
+            ? '取消误触开赛，恢复待开赛状态'
+            : input.phase !== undefined
+              ? `更新赛中阶段：${input.phase}`
+              : input.startedAt !== undefined
+                ? `调整实际开赛时间：${input.startedAt}`
+                : input.liveStreamUrl
+                  ? '更新比赛直播网址'
+                  : '关闭比赛直播链接',
+        },
+      })
+      const response = matchClockView(
+        changed,
+        rules,
+        now,
+        clockStartPermission(fresh, changed, now),
+        clockStreamPermission(fresh, changed),
+      )
+      await tx.idempotencyRecord.create({
+        data: {
+          organizationId: session.organizationId,
+          userId: session.userId,
+          route,
+          idempotencyKey: input.clientActionId,
           requestHash,
           responseBody: response as unknown as Prisma.InputJsonValue,
           expiresAt: new Date(now + 86400000),
@@ -210,6 +454,7 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
               scheduledStartAt: { gt: now },
               actualStartedAt: null,
               actualEndedAt: null,
+              livePhase: null,
               reportVersion: 0,
               confirmedReportVersion: null,
               homeScore: null,
@@ -228,6 +473,9 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
           scheduledStartAt: true,
           actualStartedAt: true,
           actualEndedAt: true,
+          livePhase: true,
+          livePhaseChangedAt: true,
+          liveStreamUrl: true,
           confirmedReportVersion: true,
         },
       })
@@ -258,7 +506,12 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
               awayScore: null,
             }),
           },
-          data: { status },
+          data: {
+            status,
+            ...(status === 'FINISHED' && (match.livePhase || match.liveStreamUrl)
+              ? { livePhase: null, livePhaseChangedAt: null, liveStreamUrl: null }
+              : {}),
+          },
         })
       }
     } catch (error) {
@@ -267,6 +520,13 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
       this.running = false
     }
   }
+}
+
+function badRequest(message: string) {
+  return new ApiHttpException(400 as HttpStatus, {
+    code: ERROR_CODES.BAD_REQUEST,
+    message,
+  })
 }
 
 function failure(status: 403 | 404 | 409, message: string) {

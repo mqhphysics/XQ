@@ -7,9 +7,7 @@ export function isMatchBulletin(post: HomePost) {
 }
 export function homeContent<T extends HomePost>(posts: T[]) {
   return {
-    announcements: posts
-      .filter((post) => post.type === 'OFFICIAL' && !isMatchBulletin(post))
-      .slice(0, 3),
+    announcements: posts.filter((post) => post.type === 'OFFICIAL' && !isMatchBulletin(post)),
     feed: posts.filter((post) => post.type === 'COMMUNITY' || isMatchBulletin(post)),
   }
 }

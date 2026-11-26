@@ -1,8 +1,10 @@
 import { Image, Text, View } from '@tarojs/components'
-import { useEffect, useState } from 'react'
+import Taro from '@tarojs/taro'
+import { useEffect, useRef, useState } from 'react'
 import { productRepository, resolveMediaUrl } from '../../features/product/product.repository'
 import './player-face.weapp.scss'
 import { useStoredSessionUser } from '../../features/product/current-user.weapp'
+import { nativeMediaRefreshEvent } from '../../features/product/native-refresh'
 import {
   nativePlayerInitial,
   nativePlayerPhotos,
@@ -38,6 +40,8 @@ export function NativePlayerFace({
     portraitUrl: string | null
   } | null>(null)
   const [failed, setFailed] = useState(0)
+  const [retryNonce, setRetryNonce] = useState(0)
+  const loadedRef = useRef(false)
   const user = useStoredSessionUser()
   const currentAvatar =
     useSessionAvatar && playerId && user?.linkedPlayer?.id === playerId
@@ -50,8 +54,21 @@ export function NativePlayerFace({
     exhausted = failed >= provided.length
   useEffect(() => {
     setFailed(0)
+    setRetryNonce(0)
+    loadedRef.current = false
     setMedia(null)
   }, [playerId, avatarUrl, portraitUrl, currentAvatar, preferProvided])
+  useEffect(() => {
+    const reload = () => {
+      if (loadedRef.current) return
+      setFailed(0)
+      setRetryNonce((n) => n + 1)
+    }
+    Taro.eventCenter.on(nativeMediaRefreshEvent, reload)
+    return () => {
+      Taro.eventCenter.off(nativeMediaRefreshEvent, reload)
+    }
+  }, [])
   useEffect(() => {
     let active = true
     if (loadPortrait && playerId && exhausted)
@@ -66,7 +83,11 @@ export function NativePlayerFace({
     }
   }, [playerId, tournamentId, providedKey, exhausted, loadPortrait])
   const sources = nativePlayerPhotos(...provided, media?.avatarUrl, media?.portraitUrl).map(
-    (source) => resolveMediaUrl(source)!,
+    (source) => {
+      const resolved = resolveMediaUrl(source)!
+      if (retryNonce <= 0 || !/^https?:\/\//i.test(resolved)) return resolved
+      return `${resolved}${resolved.includes('?') ? '&' : '?'}_r=${retryNonce}`
+    },
   )
   return (
     <View
@@ -78,7 +99,13 @@ export function NativePlayerFace({
         <Image
           src={sources[failed]!}
           mode="aspectFill"
-          onError={() => setFailed((value) => value + 1)}
+          onLoad={() => {
+            loadedRef.current = true
+          }}
+          onError={() => {
+            loadedRef.current = false
+            setFailed((value) => value + 1)
+          }}
         />
       ) : (
         <Text className="native-player-face__initial">{nativePlayerInitial(name)}</Text>

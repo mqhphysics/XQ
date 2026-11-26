@@ -1,5 +1,9 @@
 import { parseNativeDetailUrl } from './detail-route.weapp'
-import { nativeTechnicalUrl, redirectedTechnicalUrl } from './technical-route.logic.weapp'
+import {
+  nativeReporterGuidePath,
+  nativeTechnicalUrl,
+  redirectedTechnicalUrl,
+} from './technical-route.logic.weapp'
 import { redirectedSocialUrl } from './social-route.logic.weapp'
 import { useNativeViewport } from './viewport.weapp'
 import { nativeWideWindow } from './viewport.logic.weapp'
@@ -270,6 +274,27 @@ export async function openNativeTechnical(matchId: string) {
     return
   }
   await openNativeDetail(nativeTechnicalUrl(matchId))
+}
+export const reporterGuideEntryEvent = 'xiaoqiu:reporter-guide-entry'
+let reporterGuideArmed = false
+export const isReporterGuideArmed = () => reporterGuideArmed
+export const clearReporterGuideArmed = () => {
+  if (!reporterGuideArmed) return
+  reporterGuideArmed = false
+  Taro.eventCenter?.trigger?.(reporterGuideEntryEvent, false)
+}
+export async function openNativeReporterGuide() {
+  reporterGuideArmed = true
+  Taro.eventCenter?.trigger?.(reporterGuideEntryEvent, true)
+  if (isNativeRootPage() && history.cursor >= 0) {
+    history = { entries: [], cursor: -1 }
+    notify()
+  }
+  await switchNativeSection('schedule')
+}
+export async function openNativeReporterGuidePage() {
+  clearReporterGuideArmed()
+  await openNativeDetail(nativeReporterGuidePath)
 }
 export async function nativeBack() {
   if (keyboardOpen) {

@@ -19,6 +19,8 @@ const clock: MatchClockSnapshot = {
   secondHalfStartsAt: '2026-11-07T04:55:00Z',
   endedAt: null,
   canStart: false,
+  canManageLive: false,
+  canEditStream: false,
 }
 test('clock ticks from the server anchor, pauses playing time during interval, then resumes cumulatively', () => {
   assert.equal(
@@ -84,4 +86,40 @@ test('manual starts use the saved start time and display a stable minutes:second
   assert.equal(clockDigits(601), '10:01')
   assert.equal(clockDigits(3601), '60:01')
   assert.equal(clockDigits(-2), '00:00')
+})
+
+test('manual live phases override automatic end boundaries and track active phase elapsed time', () => {
+  const halfTime = projectMatchClock(
+    {
+      ...clock,
+      phase: 'HALF_TIME',
+      livePhase: 'HALF_TIME',
+      livePhaseChangedAt: '2026-11-07T04:45:00Z',
+      elapsedSeconds: 1200,
+      phaseElapsedSeconds: 60,
+      expectedEndAt: '2026-11-07T04:30:00Z',
+    },
+    15000,
+  )
+  assert.deepEqual(halfTime, {
+    phase: 'HALF_TIME',
+    elapsedSeconds: 1200,
+    phaseElapsedSeconds: 75,
+  })
+  const penalty = projectMatchClock(
+    {
+      ...clock,
+      phase: 'PENALTY_SHOOTOUT',
+      livePhase: 'PENALTY_SHOOTOUT',
+      elapsedSeconds: 2400,
+      phaseElapsedSeconds: 0,
+      expectedEndAt: '2026-11-07T04:30:00Z',
+    },
+    120000,
+  )
+  assert.deepEqual(penalty, {
+    phase: 'PENALTY_SHOOTOUT',
+    elapsedSeconds: 2400,
+    phaseElapsedSeconds: 0,
+  })
 })

@@ -67,15 +67,19 @@ page .public-app--home .native-home-hero {
 }
 .native-home-season {
   flex: none;
-  display: block;
-  padding: 7px 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  padding: 0 20px;
   border: 2px solid #e4d4bc;
-  border-radius: 30px;
+  border-radius: 999px;
   background: #f6eddd;
   color: #987044;
   font-size: 23px;
   font-weight: 650;
-  line-height: 1.4;
+  line-height: 1;
+  box-sizing: border-box;
 }
 .native-home-hero__title {
   display: inline;
@@ -107,6 +111,7 @@ page .public-app--home .native-home-hero {
 .native-home-hero__slide {
   position: relative;
   overflow: hidden;
+  background: #e3eadf;
 }
 .native-home-hero__caption {
   position: absolute;
@@ -227,6 +232,26 @@ page .native-home-search .native-search__input {
   box-shadow: none;
   background: transparent;
   font-size: 28px;
+}
+page .native-home-search__clear.native-home-search__clear {
+  flex: 0 0 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  min-height: 56px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #edf1e8;
+  color: #5d7058;
+  font-size: 32px;
+  line-height: 1;
+}
+page .native-home-search__clear::after {
+  border: 0;
 }
 page .native-home-search__submit.native-home-search__submit {
   flex: 0 0 120px;
@@ -378,7 +403,11 @@ page .native-home-announcement.native-home-announcement {
   white-space: pre-wrap;
 }
 .native-announcement-image {
+  display: block;
   width: 100%;
+  border-radius: 16px;
+  margin-top: 16px;
+  background: #eef2ee;
 }
 .native-search-toolbar {
   display: flex;
@@ -393,19 +422,108 @@ page .native-home-announcement.native-home-announcement {
 }
 page .native-search-categories > button {
   flex: 1;
-  padding: 12px 2px;
-  min-height: 82px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  height: 76px;
+  min-height: 76px;
   margin: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   color: #82907b;
   font-size: 26px;
-  line-height: 1.4;
+  line-height: 1;
+}
+page .native-search-categories > button::after {
+  border: 0;
 }
 page .native-search-categories > button.is-active {
   color: #2d5538;
   background: #e9f0e3;
   font-weight: 750;
+}
+.native-search-history {
+  padding: 20px 22px 24px;
+  border: 2px solid #e0e6d9;
+  border-radius: 20px;
+  background: #fff;
+}
+.native-search-history__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.native-search-history__title {
+  color: #2c4c35;
+  font-size: 28px;
+  font-weight: 750;
+}
+page .native-search-history__clear.native-search-history__clear {
+  flex: none;
+  min-height: 52px;
+  height: 52px;
+  padding: 0 16px;
+  margin: 0;
+  border: 0;
+  border-radius: 26px;
+  background: #f2f5ee;
+  color: #6c7c66;
+  font-size: 24px;
+  line-height: 52px;
+}
+page .native-search-history__clear::after {
+  border: 0;
+}
+.native-search-history__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.native-search-history__chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: 2px solid #dde5d8;
+  border-radius: 999px;
+  background: #f7faf3;
+  overflow: hidden;
+}
+page .native-search-history__term.native-search-history__term {
+  max-width: 440px;
+  min-height: 60px;
+  height: 60px;
+  padding: 0 12px 0 22px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: #2c4c35;
+  font-size: 26px;
+  line-height: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+page .native-search-history__term::after,
+page .native-search-history__remove::after {
+  border: 0;
+}
+page .native-search-history__remove.native-search-history__remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 60px;
+  min-height: 60px;
+  padding: 0 8px 0 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: #8b9886;
+  font-size: 28px;
+  line-height: 1;
 }
 .native-search-count {
   margin-bottom: 18px;

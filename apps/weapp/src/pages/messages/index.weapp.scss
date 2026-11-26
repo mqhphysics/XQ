@@ -141,7 +141,7 @@
 }
 .native-message-conversation__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 20px;
 }
 .native-message-conversation__head > text:first-child {
@@ -566,4 +566,146 @@
   font-size: 21px;
   line-height: 1.4;
   background: transparent;
+}
+
+.native-message-conversation__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.native-message-conversation__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 30px;
+  font-weight: 650;
+  color: #244631;
+}
+.native-message-official-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(20, 83, 45, 0.11);
+  color: #14532d;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  box-sizing: border-box;
+}
+.native-mail-locked-composer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 24px calc(16px + env(safe-area-inset-bottom));
+  border-top: 2px solid #e6ece2;
+  background: #f5f7f3;
+}
+.native-mail-locked-composer__input {
+  flex: 1;
+  min-width: 0;
+  min-height: 84px;
+  display: flex;
+  align-items: center;
+  padding: 0 22px;
+  border: 2px solid #d5ddd2;
+  border-radius: 16px;
+  background: #edf1eb;
+  color: #8b9689;
+  font-size: 27px;
+}
+.native-mail-locked-composer__send {
+  flex: none;
+  min-width: 110px;
+  min-height: 84px;
+  margin: 0;
+  padding: 0 22px;
+  border-radius: 16px;
+  border: 0;
+  background: #ccd5ca;
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.native-mail-locked-composer__send::after {
+  border: 0;
+}
+.native-handover-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 2px solid #d7e4d3;
+  background: #f8faf6;
+}
+.native-handover-card__applicant {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.native-handover-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.native-handover-card__name {
+  font-size: 28px;
+  font-weight: 750;
+  color: #1f4c32;
+}
+.native-handover-card__role {
+  font-size: 24px;
+  color: #5b6d5d;
+}
+.native-handover-card__body {
+  font-size: 26px;
+  line-height: 1.45;
+  color: #2b3f31;
+}
+.native-handover-card__actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+}
+.native-handover-card__btn {
+  flex: 1;
+  margin: 0;
+  min-height: 68px;
+  padding: 0 18px;
+  border-radius: 14px;
+  border: 0;
+  font-size: 25px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.native-handover-card__btn::after {
+  border: 0;
+}
+.native-handover-card__btn.is-primary {
+  background: #1d5c38;
+  color: #ffffff;
+}
+.native-handover-card__btn.is-secondary {
+  background: #e7ede4;
+  color: #415546;
+}
+.native-handover-card__status {
+  font-size: 24px;
+  font-weight: 650;
+  color: #4f6754;
 }

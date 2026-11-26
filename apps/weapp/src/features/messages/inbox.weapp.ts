@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { readSession, subscribeToSessionWrites } from '../product/session'
 import { messageRepository } from './repository.weapp'
 import type { MessageSummary } from './types'
-import { nativeWriteEnabled } from '../native-social/config.weapp'
 
 type Snapshot = { summary: MessageSummary | null; error: string; loading: boolean }
 let state: Snapshot = { summary: null, error: '', loading: false }
@@ -37,10 +36,7 @@ export function acceptInboxSummary(summary: MessageSummary, token: string | unde
   pending = undefined
   publish({ summary: displaySummary(summary), error: '', loading: false })
 }
-const displaySummary = (summary: MessageSummary) =>
-  nativeWriteEnabled('privateMessages')
-    ? summary
-    : { ...summary, badgeCount: 0, directUnreadCount: 0 }
+const displaySummary = (summary: MessageSummary) => summary
 export function refreshInbox(force = false): Promise<void> {
   syncOwner()
   if (!owner || !foreground) return Promise.resolve()

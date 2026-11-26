@@ -1,5 +1,8 @@
 import { requestNativeLogin } from '../../features/product/login-return.weapp'
-import { NativeContentPager } from '../../components/native-navigation/content-pager.weapp'
+import {
+  NativeContentPager,
+  measureNativeContent,
+} from '../../components/native-navigation/content-pager.weapp'
 import { Button, Input, Picker, Text, View } from '@tarojs/components'
 import Taro, { getCurrentInstance } from '@tarojs/taro'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -7,7 +10,7 @@ import { useNativeRefreshTask } from '../../features/product/native-refresh.weap
 import { PublicShell, updatePrimaryTeamCache } from '../../components/public-shell'
 import { DataState } from '../../components/public-ui'
 import { PostCard, TeamCrest } from '../../components/product-ui'
-import { NativeMatchRow } from '../../components/native-match-row/index.weapp'
+import { NativeEntitySchedule } from '../../components/native-ui/entity-schedule.weapp'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativePlayerFace } from '../../components/native-ui/player-face.weapp'
 import {
@@ -22,7 +25,9 @@ import { managedTeamIds } from '../me/profile.logic'
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
 import { productRepository, peekNativeProduct } from '../../features/product/product.repository'
+import { loadNativeTeamDashboard } from '../../features/product/entity-tournaments.weapp'
 import { openPlayer } from '../../features/product/player-navigation'
+import { openTeam } from '../../features/product/team-navigation'
 import { openPost } from '../../features/product/post-navigation'
 import { positionLabel } from '../../features/product/product.format'
 import { readSession } from '../../features/product/session'
@@ -60,17 +65,18 @@ export default function NativeTeamScreen({
   const load = useCallback(async () => {
     const ticket = ++loadSequence.current
     try {
-      const value = await productRepository.getTeamDashboard(teamId, tournamentId || undefined)
+      const value = await loadNativeTeamDashboard(teamId, tournamentId || undefined)
       if (ticket === loadSequence.current) {
         setData(value)
         setError('')
+        Taro.nextTick(measureNativeContent)
       }
     } catch (issue) {
       if (ticket === loadSequence.current)
         setError(issue instanceof Error ? issue.message : '档案读取失败')
     }
   }, [teamId, tournamentId, attempt, setData])
-  useNativeRefreshTask(load)
+  useNativeRefreshTask(load, true)
   useEffect(() => {
     void load()
     return () => {
@@ -116,15 +122,21 @@ export default function NativeTeamScreen({
                 )}
               </>
             )
+            const perspectiveTeamIds = [
+              teamId,
+              ...(data.constituentColleges?.length
+                ? []
+                : (data.relatedTeams ?? []).map((item) => item.id)),
+            ]
             const schedule = (
-              <>
-                {[...data.upcomingMatches, ...data.recentMatches].map((match) => (
-                  <NativeMatchRow key={match.id} match={match} showDate />
-                ))}
-                {!data.upcomingMatches.length && !data.recentMatches.length && (
-                  <Text className="native-profile-copy">暂无已公布赛程</Text>
-                )}
-              </>
+              <NativeEntitySchedule
+                entityKey={`team:${teamId}`}
+                matches={[...data.recentMatches, ...data.upcomingMatches]}
+                active={wide ? wideTab === 0 : tab === 0}
+                wide={wide}
+                emptyText="暂无已公布赛程"
+                perspectiveTeamIds={perspectiveTeamIds}
+              />
             )
             const roster = (
               <>
@@ -132,11 +144,11 @@ export default function NativeTeamScreen({
                   {data.roster.map((player) => (
                     <Button
                       key={player.id}
-                      onClick={() => void openPlayer(player.id, tournamentId)}
+                      onClick={() => void openPlayer(player.id, data.tournamentId || tournamentId)}
                     >
                       <NativePlayerFace
                         playerId={player.id}
-                        tournamentId={tournamentId}
+                        tournamentId={data.tournamentId || tournamentId}
                         loadPortrait={wide ? wideTab === 1 : tab === 1}
                         avatarUrl={player.avatarUrl}
                         name={player.displayName}
@@ -172,10 +184,122 @@ export default function NativeTeamScreen({
             )
             const facts = (
               <>
+                {Boolean(data.honors?.length) && (
+                  <>
+                    <Text className="native-profile-section-title">荣誉记录</Text>
+                    <View className="native-team-honors">
+                      {data.honors!.map((honor) => (
+                        <View
+                          className={`native-team-honor native-team-honor--${honor.place.toLowerCase()}`}
+                          key={`${honor.tournamentId}:${honor.place}`}
+                        >
+                          <View
+                            className={`native-trophy-icon native-trophy-icon--${honor.place.toLowerCase()}`}
+                            aria-hidden
+                          />
+                          <View className="native-team-honor__copy">
+                            <Text className="native-team-honor__label">{honor.label}</Text>
+                            <Text className="native-team-honor__cup">{honor.tournamentName}</Text>
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  </>
+                )}
+                {Boolean(data.constituentColleges?.length) && (
+                  <>
+                    <Text className="native-profile-section-title">联队组成学院</Text>
+                    <View className="native-team-colleges">
+                      <View className="native-team-colleges__tags">
+                        {data.constituentColleges!.map((college) => (
+                          <Text className="native-team-college-chip" key={college}>
+                            {college}
+                          </Text>
+                        ))}
+                      </View>
+                      {Boolean(data.relatedTeams?.length) && (
+                        <View className="native-team-related">
+                          <Text className="native-team-related__hint">关联学院代表队</Text>
+                          {data.relatedTeams!.map((item) => (
+                            <Button
+                              className="native-team-related__row"
+                              key={item.id}
+                              onClick={() => void openTeam(item.id)}
+                            >
+                              <TeamCrest
+                                team={{
+                                  id: item.id,
+                                  teamCode: item.id,
+                                  name: item.name,
+                                  shortName: item.shortName,
+                                  collegeName: item.collegeName,
+                                  primaryColor: null,
+                                  secondaryColor: null,
+                                  crestUrl: item.crestUrl,
+                                }}
+                                size="small"
+                                interactive={false}
+                              />
+                              <View className="native-team-related__copy">
+                                <Text>{item.name}</Text>
+                                <Text>{item.collegeName || '学院球队'}</Text>
+                              </View>
+                              <Text className="native-team-related__arrow">查看 ›</Text>
+                            </Button>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  </>
+                )}
+                {!data.constituentColleges?.length && Boolean(data.relatedTeams?.length) && (
+                  <>
+                    <Text className="native-profile-section-title">所属联队</Text>
+                    <View className="native-team-colleges">
+                      <View className="native-team-related">
+                        <Text className="native-team-related__hint">
+                          本队赛程已同步包含以下联队比赛
+                        </Text>
+                        {data.relatedTeams!.map((item) => (
+                          <Button
+                            className="native-team-related__row"
+                            key={item.id}
+                            onClick={() => void openTeam(item.id)}
+                          >
+                            <TeamCrest
+                              team={{
+                                id: item.id,
+                                teamCode: item.id,
+                                name: item.name,
+                                shortName: item.shortName,
+                                collegeName: item.collegeName,
+                                primaryColor: null,
+                                secondaryColor: null,
+                                crestUrl: item.crestUrl,
+                              }}
+                              size="small"
+                              interactive={false}
+                            />
+                            <View className="native-team-related__copy">
+                              <Text>{item.name}</Text>
+                              <Text>{item.collegeName || '联队'}</Text>
+                            </View>
+                            <Text className="native-team-related__arrow">查看 ›</Text>
+                          </Button>
+                        ))}
+                      </View>
+                    </View>
+                  </>
+                )}
                 <NativeFacts
                   values={[
                     ['成立', data.team.foundedYear || '未登记'],
-                    ['院系', data.team.collegeName || '未登记'],
+                    [
+                      '院系',
+                      data.constituentColleges?.length
+                        ? data.constituentColleges.join(' · ')
+                        : data.team.collegeName || '未登记',
+                    ],
                     ['队长', data.team.captainName || '未登记'],
                     ['教练', data.team.coachName || '未登记'],
                     ['小组', data.team.groupName || '未分组'],
@@ -349,7 +473,11 @@ function TeamActions({
           <TeamCrest team={data.team} size="large" interactive={false} />
           <View className="native-profile-cover__copy">
             <Text>{data.team.name}</Text>
-            <Text>{data.team.collegeName || '校园足球球队'}</Text>
+            <Text>
+              {data.constituentColleges?.length
+                ? data.constituentColleges.join(' · ')
+                : data.team.collegeName || '校园足球球队'}
+            </Text>
             <Text>{data.team.motto || '每一次奔跑，都为共同的热爱'}</Text>
           </View>
           <View className="native-profile-actions native-team-cover-actions">

@@ -11,13 +11,15 @@ import { Prisma } from '../generated/prisma/client'
 import { SocialService } from '../social/social.service'
 import { assertReporterIdentityEligible } from '../campus/reporter-quality.service'
 import { assertCaptainCapacity } from '../roster/captain-limit'
+import { playerAvatar } from '../media/player-avatar'
 import type {
+  ConfirmIdentityDto,
+  HandoverIdentityApplicationDto,
   IdentityApplicationDto,
   IdentityKind,
   IdentityRecordDto,
   IdentityReviewDto,
   RevokeIdentityRecordDto,
-  ConfirmIdentityDto,
   VerifyIdentityUserDto,
 } from './identity.dto'
 
@@ -50,7 +52,7 @@ export class IdentityService {
           select: { realName: true },
         })
         const name = user.realName?.trim()
-        const [players, records, applications, teams] = await Promise.all([
+        const [players, records, applications, teams, staffAssignments] = await Promise.all([
           name
             ? tx.playerProfile.findMany({
                 where: {
@@ -100,6 +102,30 @@ export class IdentityService {
             orderBy: { name: 'asc' },
             take: 200,
           }),
+          tx.roleAssignment.findMany({
+            where: {
+              organizationId: actor.organizationId,
+              scopeType: 'TEAM',
+              role: { in: ['TEAM_CAPTAIN', 'TEAM_COACH'] },
+              revokedAt: null,
+              grantedAt: { lte: new Date() },
+            },
+            orderBy: [{ grantedAt: 'desc' }, { id: 'asc' }],
+            select: {
+              role: true,
+              scopeId: true,
+              userId: true,
+              user: {
+                select: {
+                  id: true,
+                  displayName: true,
+                  realName: true,
+                  avatarUrl: true,
+                  playerProfile: { select: { organizationId: true, avatarUrl: true } },
+                },
+              },
+            },
+          }),
         ])
         const candidates: Candidate[] = [
           ...players.map((p) => ({
@@ -133,11 +159,36 @@ export class IdentityService {
           actor.organizationId,
           verifiedRecords.map((record) => record.id),
         )
+        const incumbentByTeam = new Map<
+          string,
+          {
+            TEAM_CAPTAIN?: { userId: string; displayName: string; avatarUrl: string | null }
+            TEAM_COACH?: { userId: string; displayName: string; avatarUrl: string | null }
+          }
+        >()
+        for (const item of staffAssignments) {
+          const tid = item.scopeId.toLowerCase()
+          const bucket = incumbentByTeam.get(tid) ?? {}
+          if (item.role === 'TEAM_CAPTAIN' && !bucket.TEAM_CAPTAIN) {
+            bucket.TEAM_CAPTAIN = mapStaffUser(actor.organizationId, item.user)
+          }
+          if (item.role === 'TEAM_COACH' && !bucket.TEAM_COACH) {
+            bucket.TEAM_COACH = mapStaffUser(actor.organizationId, item.user)
+          }
+          incumbentByTeam.set(tid, bucket)
+        }
         return {
           candidates: candidates.slice(0, 20),
           hasMoreCandidates: candidates.length > 20,
           applications,
-          teams,
+          teams: teams.map((team) => {
+            const staff = incumbentByTeam.get(team.id.toLowerCase())
+            return {
+              ...team,
+              incumbentCaptain: staff?.TEAM_CAPTAIN ?? null,
+              incumbentCoach: staff?.TEAM_COACH ?? null,
+            }
+          }),
           notice: '姓名仅用于提示可能匹配。申请需管理员核实，确认候选不会获得权限。',
           verifiedCandidates: verifiedRecords
             .filter((record) => !confirmed.has(record.id))
@@ -164,9 +215,18 @@ export class IdentityService {
     return this.command(authorization, 'identity:apply', body, key, false, async (tx, actor) => {
       if (body.kind === 'MATCH_REPORTER')
         await assertReporterIdentityEligible(tx, actor.organizationId, actor.userId)
+      const customTitle = body.kind === 'OTHER' ? body.customTitle?.trim() || null : null
+      if (body.kind === 'OTHER' && !customTitle)
+        throw fail(400, '选择其他身份时请填写具体身份名称')
       const currentUser = await tx.user.findUniqueOrThrow({
         where: { id: actor.userId },
-        select: { realName: true, playerProfileId: true },
+        select: {
+          realName: true,
+          displayName: true,
+          avatarUrl: true,
+          playerProfileId: true,
+          playerProfile: { select: { organizationId: true, avatarUrl: true } },
+        },
       })
       let candidate: Candidate | undefined
       if (body.candidateId) {
@@ -181,14 +241,45 @@ export class IdentityService {
       if (body.kind === 'TEAM_CAPTAIN' || body.kind === 'TEAM_COACH') {
         if (!teamId) throw fail(400, '队长或教练申请必须选择球队')
       }
-      if (
-        teamId &&
-        !(await tx.team.findFirst({
-          where: { id: teamId, organizationId: actor.organizationId },
-          select: { id: true },
-        }))
-      )
-        throw fail(404, '本组织不存在该球队')
+      const teamRecord = teamId
+        ? await tx.team.findFirst({
+            where: { id: teamId, organizationId: actor.organizationId },
+            select: { id: true, name: true },
+          })
+        : null
+      if (teamId && !teamRecord) throw fail(404, '本组织不存在该球队')
+      let incumbent: { userId: string; displayName: string; avatarUrl: string | null } | null = null
+      if ((body.kind === 'TEAM_CAPTAIN' || body.kind === 'TEAM_COACH') && teamRecord) {
+        const activeAssignments = await tx.roleAssignment.findMany({
+          where: {
+            organizationId: actor.organizationId,
+            scopeType: 'TEAM',
+            scopeId: teamRecord.id,
+            role: body.kind,
+            revokedAt: null,
+            grantedAt: { lte: new Date() },
+          },
+          orderBy: [{ grantedAt: 'desc' }, { id: 'asc' }],
+          select: {
+            userId: true,
+            user: {
+              select: {
+                id: true,
+                displayName: true,
+                realName: true,
+                avatarUrl: true,
+                playerProfile: { select: { organizationId: true, avatarUrl: true } },
+              },
+            },
+          },
+        })
+        if (activeAssignments.some((item) => item.userId === actor.userId)) {
+          throw fail(409, body.kind === 'TEAM_CAPTAIN' ? '你已是该球队现任队长' : '你已是该球队现任教练')
+        }
+        if (activeAssignments[0]) {
+          incumbent = mapStaffUser(actor.organizationId, activeAssignments[0].user)
+        }
+      }
       if (body.kind === 'PLAYER' && currentUser.playerProfileId)
         throw fail(409, '账号已经关联球员档案，请联系管理员修正')
       if (
@@ -208,6 +299,7 @@ export class IdentityService {
           organizationId: actor.organizationId,
           userId: actor.userId,
           kind: body.kind,
+          customTitle,
           teamId,
           candidateId: body.candidateId ?? null,
           message: body.message,
@@ -216,23 +308,367 @@ export class IdentityService {
       })
       await this.audit(tx, actor, 'IDENTITY_APPLICATION_CREATED', result.id, requestId, {
         kind: body.kind,
+        customTitle,
         teamId,
         status: result.status,
+        incumbentUserId: incumbent?.userId ?? null,
       })
-      await this.social.notify(
-        {
-          organizationId: actor.organizationId,
-          recipientUserId: actor.userId,
-          type: 'REPORT_UPDATED',
-          title: '认证申请已收到',
-          body: '我们已收到你的身份认证申请，预计48小时内核实并回复。请耐心等待后续消息。',
-          linkPath: '/pages/me/index?panel=identity',
-          deduplicationKey: `identity-received:${result.id}`,
-        },
-        tx,
-      )
-      return result
+      const roleLabel = body.kind === 'TEAM_CAPTAIN' ? '队长' : body.kind === 'TEAM_COACH' ? '教练' : '身份'
+      if (incumbent && teamRecord && (body.kind === 'TEAM_CAPTAIN' || body.kind === 'TEAM_COACH')) {
+        const applicantProfile = mapStaffUser(actor.organizationId, {
+          id: actor.userId,
+          displayName: currentUser.displayName,
+          realName: currentUser.realName,
+          avatarUrl: currentUser.avatarUrl,
+          playerProfile: currentUser.playerProfile,
+        })
+        const officialSender = await tx.user.findFirst({
+          where: {
+            loginNameNormalized: 'xiaoqiu_notices',
+            status: 'ACTIVE',
+            memberships: { some: { organizationId: actor.organizationId, status: 'ACTIVE' } },
+          },
+          select: { id: true },
+        })
+        const fallbackAdmin = officialSender
+          ? null
+          : await tx.roleAssignment.findFirst({
+              where: {
+                organizationId: actor.organizationId,
+                role: { in: ['ORGANIZATION_ADMIN', 'PLATFORM_ADMIN'] },
+                revokedAt: null,
+                userId: { not: incumbent.userId },
+                user: { status: 'ACTIVE' },
+              },
+              select: { userId: true },
+            })
+        const senderUserId = officialSender?.id ?? fallbackAdmin?.userId ?? null
+        let conversationLink = '/pages/messages/direct'
+        if (senderUserId && senderUserId !== incumbent.userId) {
+          const [userOneId, userTwoId] = [senderUserId, incumbent.userId].sort() as [string, string]
+          const conversation = await tx.directConversation.upsert({
+            where: {
+              organizationId_userOneId_userTwoId: {
+                organizationId: actor.organizationId,
+                userOneId,
+                userTwoId,
+              },
+            },
+            create: { organizationId: actor.organizationId, userOneId, userTwoId },
+            update: {},
+          })
+          const dm = await tx.directMessage.upsert({
+            where: {
+              conversationId_senderUserId_clientMessageId: {
+                conversationId: conversation.id,
+                senderUserId,
+                clientMessageId: `handover:${result.id}`,
+              },
+            },
+            create: {
+              organizationId: actor.organizationId,
+              conversationId: conversation.id,
+              senderUserId,
+              clientMessageId: `handover:${result.id}`,
+              body: `${applicantProfile.displayName} 申请接任「${teamRecord.name}」${roleLabel}，请确认是否转交。`,
+              kind: 'ROLE_HANDOVER',
+              metadata: {
+                applicationId: result.id,
+                roleKind: body.kind,
+                teamId: teamRecord.id,
+                teamName: teamRecord.name,
+                applicantUserId: actor.userId,
+                applicantName: applicantProfile.displayName,
+                applicantAvatarUrl: applicantProfile.avatarUrl,
+                expectedVersion: result.version,
+                status: 'PENDING',
+                decidedAt: null,
+              },
+              moderationStatus: 'APPROVED',
+            },
+            update: {},
+          })
+          await tx.directConversation.updateMany({
+            where: {
+              id: conversation.id,
+              OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: dm.createdAt } }],
+            },
+            data: { lastMessageAt: dm.createdAt },
+          })
+          conversationLink = `/pages/messages/direct?conversationId=${encodeURIComponent(conversation.id)}`
+        }
+        await this.social.notify(
+          {
+            organizationId: actor.organizationId,
+            recipientUserId: incumbent.userId,
+            actorUserId: actor.userId,
+            type: 'REPORT_UPDATED',
+            title: `收到${roleLabel}转交申请`,
+            body: `${applicantProfile.displayName} 申请接任「${teamRecord.name}」${roleLabel}，请在私信中确认是否转交。`,
+            linkPath: conversationLink,
+            deduplicationKey: `handover-request:${result.id}:${incumbent.userId}`,
+          },
+          tx,
+        )
+        await this.social.notify(
+          {
+            organizationId: actor.organizationId,
+            recipientUserId: actor.userId,
+            type: 'REPORT_UPDATED',
+            title: `${roleLabel}转交申请已发送`,
+            body: `你的申请已发送给现任${roleLabel} ${incumbent.displayName}，对方确认后将自动完成转交。`,
+            linkPath: '/pages/me/index?panel=identity',
+            deduplicationKey: `identity-received:${result.id}`,
+          },
+          tx,
+        )
+      } else {
+        await this.social.notify(
+          {
+            organizationId: actor.organizationId,
+            recipientUserId: actor.userId,
+            type: 'REPORT_UPDATED',
+            title: '认证申请已收到',
+            body: '我们已收到你的身份认证申请，预计48小时内核实并回复。请耐心等待后续消息。',
+            linkPath: '/pages/me/index?panel=identity',
+            deduplicationKey: `identity-received:${result.id}`,
+          },
+          tx,
+        )
+      }
+      return { ...result, handoverTarget: incumbent }
     })
+  }
+
+  async handover(
+    authorization: string | undefined,
+    id: string,
+    body: HandoverIdentityApplicationDto,
+    key: string | undefined,
+    requestId: string,
+  ) {
+    return this.command(
+      authorization,
+      `identity:handover:${id}`,
+      body,
+      key,
+      false,
+      async (tx, actor) => {
+        const application = await tx.identityApplication.findFirst({
+          where: { id, organizationId: actor.organizationId },
+          include: includeApplication,
+        })
+        if (!application) throw fail(404, '转交申请不存在')
+        if (application.status !== 'PENDING' || application.version !== body.expectedVersion)
+          throw fail(409, '申请已处理或版本已变化，请刷新后查看')
+        if (
+          (application.kind !== 'TEAM_CAPTAIN' && application.kind !== 'TEAM_COACH') ||
+          !application.teamId
+        )
+          throw fail(400, '仅球队队长或教练申请支持现任转交')
+        if (application.userId === actor.userId)
+          throw fail(403, '不能审批自己的身份转交申请')
+        const role = application.kind as 'TEAM_CAPTAIN' | 'TEAM_COACH'
+        const actorAssignment = await tx.roleAssignment.findFirst({
+          where: {
+            organizationId: actor.organizationId,
+            userId: actor.userId,
+            role,
+            scopeType: 'TEAM',
+            scopeId: application.teamId,
+            revokedAt: null,
+            grantedAt: { lte: new Date() },
+          },
+        })
+        if (!actorAssignment) throw fail(403, '仅该球队现任队长或教练可确认身份转交')
+        const now = new Date()
+        const roleLabel = role === 'TEAM_CAPTAIN' ? '队长' : '教练'
+        const teamName = application.team?.name || '本队'
+        const note =
+          body.note?.trim() ||
+          (body.decision === 'ACCEPT' ? `现任${roleLabel}同意转交身份` : `现任${roleLabel}暂未同意转交`)
+        const claimed = await tx.identityApplication.updateMany({
+          where: {
+            id,
+            organizationId: actor.organizationId,
+            status: 'PENDING',
+            version: body.expectedVersion,
+          },
+          data: {
+            status: body.decision === 'ACCEPT' ? 'APPROVED' : 'REJECTED',
+            reviewedByUserId: actor.userId,
+            reviewedAt: now,
+            decisionNote: note,
+            version: { increment: 1 },
+          },
+        })
+        if (claimed.count !== 1) throw fail(409, '申请已处理或版本已变化，请刷新后查看')
+        let resolved = application.resolvedCandidateId
+        if (body.decision === 'ACCEPT') {
+          const applicant = await tx.user.findFirst({
+            where: {
+              id: application.userId,
+              status: 'ACTIVE',
+              memberships: { some: { organizationId: actor.organizationId, status: 'ACTIVE' } },
+            },
+            select: {
+              id: true,
+              displayName: true,
+              realName: true,
+              verificationLevel: true,
+            },
+          })
+          if (!applicant) throw fail(409, '申请人的账号或组织成员身份已失效')
+          const existingApplicantRole = await tx.roleAssignment.findFirst({
+            where: {
+              organizationId: actor.organizationId,
+              userId: applicant.id,
+              role,
+              scopeType: 'TEAM',
+              scopeId: application.teamId,
+              revokedAt: null,
+            },
+          })
+          if (existingApplicantRole)
+            throw fail(409, `申请人已是「${teamName}」${roleLabel}，无需重复转交`)
+          // Revoke incumbent BEFORE upserting applicant so team captain limit (<= 2) never triggers.
+          await tx.roleAssignment.update({
+            where: { id: actorAssignment.id },
+            data: { revokedAt: now },
+          })
+          await tx.identityRecord.updateMany({
+            where: {
+              organizationId: actor.organizationId,
+              linkedUserId: actor.userId,
+              kind: role,
+              scopeType: 'TEAM',
+              scopeId: application.teamId,
+              status: 'ACTIVE',
+            },
+            data: { status: 'REVOKED', version: { increment: 1 } },
+          })
+          const assignment = await tx.roleAssignment.upsert({
+            where: {
+              userId_role_scopeType_scopeId: {
+                userId: applicant.id,
+                role,
+                scopeType: 'TEAM',
+                scopeId: application.teamId,
+              },
+            },
+            create: {
+              organizationId: actor.organizationId,
+              userId: applicant.id,
+              role,
+              scopeType: 'TEAM',
+              scopeId: application.teamId,
+              grantedByUserId: actor.userId,
+            },
+            update: { revokedAt: null, grantedAt: now, grantedByUserId: actor.userId },
+          })
+          if (applicant.verificationLevel === 'UNVERIFIED') {
+            await tx.user.update({
+              where: { id: applicant.id },
+              data: { verificationLevel: 'STAFF_VERIFIED' },
+            })
+          }
+          const existingApplicantRecord = await tx.identityRecord.findFirst({
+            where: {
+              organizationId: actor.organizationId,
+              linkedUserId: applicant.id,
+              kind: role,
+              scopeType: 'TEAM',
+              scopeId: application.teamId,
+              status: 'ACTIVE',
+            },
+          })
+          const record = existingApplicantRecord
+            ? await tx.identityRecord.update({
+                where: { id: existingApplicantRecord.id },
+                data: { grantedAssignmentId: assignment.id, version: { increment: 1 } },
+              })
+            : await tx.identityRecord.create({
+                data: {
+                  organizationId: actor.organizationId,
+                  kind: role,
+                  displayName: applicant.realName?.trim() || applicant.displayName,
+                  teamId: application.teamId,
+                  scopeType: 'TEAM',
+                  scopeId: application.teamId,
+                  linkedUserId: applicant.id,
+                  grantedAssignmentId: assignment.id,
+                  createdByUserId: actor.userId,
+                  status: 'ACTIVE',
+                },
+              })
+          resolved = `record:${record.id}`
+          await tx.identityApplication.update({
+            where: { id },
+            data: { resolvedCandidateId: resolved },
+          })
+        }
+        const handoverMessages = await tx.directMessage.findMany({
+          where: {
+            organizationId: actor.organizationId,
+            kind: 'ROLE_HANDOVER',
+            clientMessageId: `handover:${id}`,
+          },
+        })
+        for (const msg of handoverMessages) {
+          const meta =
+            msg.metadata && typeof msg.metadata === 'object' && !Array.isArray(msg.metadata)
+              ? (msg.metadata as Record<string, unknown>)
+              : {}
+          await tx.directMessage.update({
+            where: { id: msg.id },
+            data: {
+              metadata: {
+                ...meta,
+                status: body.decision === 'ACCEPT' ? 'ACCEPTED' : 'DECLINED',
+                decidedAt: now.toISOString(),
+              } as Prisma.InputJsonObject,
+            },
+          })
+        }
+        const updated = await tx.identityApplication.findUniqueOrThrow({
+          where: { id },
+          include: includeApplication,
+        })
+        await this.audit(
+          tx,
+          actor,
+          `IDENTITY_APPLICATION_HANDOVER_${body.decision}`,
+          id,
+          requestId,
+          {
+            role,
+            teamId: application.teamId,
+            applicantUserId: application.userId,
+            status: updated.status,
+            resolvedCandidateId: resolved,
+            version: updated.version,
+          },
+          note,
+        )
+        await this.social.notify(
+          {
+            organizationId: actor.organizationId,
+            recipientUserId: application.userId,
+            actorUserId: actor.userId,
+            type: 'REPORT_UPDATED',
+            title: body.decision === 'ACCEPT' ? `${roleLabel}身份转交已完成` : `${roleLabel}转交申请未通过`,
+            body:
+              body.decision === 'ACCEPT'
+                ? `「${teamName}」现任${roleLabel}已确认将${roleLabel}身份转交给你。`
+                : `「${teamName}」现任${roleLabel}暂未同意此次转交：${note}`,
+            linkPath: '/pages/me/index?panel=identity',
+            deduplicationKey: `identity-handover:${id}:${updated.version}`,
+          },
+          tx,
+        )
+        return updated
+      },
+    )
   }
 
   async applications(authorization: string | undefined, requestId: string) {
@@ -329,11 +765,14 @@ export class IdentityService {
           where: { id: actor.userId },
           data: { playerProfileId: record.playerProfileId, verificationLevel: 'PLAYER_CONFIRMED' },
         })
-      } else if (record.kind === 'STUDENT') {
+      } else if (record.kind === 'STUDENT' || record.kind === 'OTHER') {
         if (user.verificationLevel === 'UNVERIFIED')
           await tx.user.update({
             where: { id: actor.userId },
-            data: { verificationLevel: 'STUDENT_VERIFIED' },
+            data: {
+              verificationLevel:
+                record.kind === 'STUDENT' ? 'STUDENT_VERIFIED' : 'STAFF_VERIFIED',
+            },
           })
       } else {
         if (
@@ -708,6 +1147,50 @@ export class IdentityService {
             },
           })
           resolved = `record:${record.id}`
+        } else if (
+          body.decision === 'APPROVED' &&
+          !resolved &&
+          ['TEAM_CAPTAIN', 'TEAM_COACH'].includes(application.kind) &&
+          application.teamId
+        ) {
+          if (body.scopeId || body.scopeType) throw fail(400, '球队任职范围由申请球队确定')
+          const person = await tx.user.findUniqueOrThrow({
+            where: { id: application.userId },
+            select: { realName: true, displayName: true },
+          })
+          const record = await tx.identityRecord.create({
+            data: {
+              organizationId: actor.organizationId,
+              kind: application.kind,
+              displayName: person.realName?.trim() || person.displayName,
+              teamId: application.teamId,
+              scopeType: 'TEAM',
+              scopeId: application.teamId,
+              createdByUserId: actor.userId,
+              status: 'ACTIVE',
+            },
+          })
+          resolved = `record:${record.id}`
+        } else if (body.decision === 'APPROVED' && !resolved && application.kind === 'OTHER') {
+          if (body.scopeId || body.scopeType) throw fail(400, '其他身份不支持赛事范围参数')
+          const person = await tx.user.findUniqueOrThrow({
+            where: { id: application.userId },
+            select: { realName: true, displayName: true },
+          })
+          const record = await tx.identityRecord.create({
+            data: {
+              organizationId: actor.organizationId,
+              kind: 'OTHER',
+              displayName:
+                application.customTitle?.trim() || person.realName?.trim() || person.displayName,
+              teamId: application.teamId ?? null,
+              scopeType: application.teamId ? 'TEAM' : 'ORGANIZATION',
+              scopeId: application.teamId ?? actor.organizationId,
+              createdByUserId: actor.userId,
+              status: 'ACTIVE',
+            },
+          })
+          resolved = `record:${record.id}`
         } else if (body.scopeId || body.scopeType) throw fail(400, '已有任职记录的授权范围不能在审批时覆盖')
         // Claim the application before locking the applicant or writing its notification.
         const claimed = await tx.identityApplication.updateMany({
@@ -868,6 +1351,12 @@ export class IdentityService {
                 ...(applicant.studentRecordId ? { studentVerifiedAt: new Date() } : {}),
               },
             })
+          } else if (application.kind === 'OTHER') {
+            if (applicant.verificationLevel === 'UNVERIFIED')
+              await tx.user.update({
+                where: { id: applicant.id },
+                data: { verificationLevel: 'STAFF_VERIFIED' },
+              })
           } else {
             if (!record) throw fail(400, '工作人员角色必须关联管理员录入的任职记录')
             const role = record.kind as
@@ -1296,6 +1785,28 @@ export class IdentityService {
         source: 'API',
       },
     })
+  }
+}
+
+function mapStaffUser(
+  organizationId: string,
+  user: {
+    id: string
+    displayName: string
+    realName: string | null
+    avatarUrl: string | null
+    playerProfile: { organizationId: string; avatarUrl: string | null } | null
+  },
+) {
+  const playerAvatarUrl =
+    user.playerProfile?.organizationId === organizationId ? user.playerProfile.avatarUrl : null
+  return {
+    userId: user.id,
+    displayName: user.realName?.trim() || user.displayName,
+    avatarUrl: playerAvatar({
+      avatarUrl: user.avatarUrl,
+      portraitUrl: playerAvatarUrl,
+    }),
   }
 }
 

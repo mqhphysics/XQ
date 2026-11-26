@@ -63,6 +63,13 @@ const groups: Array<{ name: string; fields: Array<[keyof TechnicalTotals, string
       ['chancesMissed', '错失'],
     ],
   },
+  {
+    name: '争顶',
+    fields: [
+      ['aerialSuccess', '成功'],
+      ['aerialFailure', '失败'],
+    ],
+  },
   { name: '角球', fields: [['corners', '全队角球']] },
 ]
 export function NativeTechnicalSummary({

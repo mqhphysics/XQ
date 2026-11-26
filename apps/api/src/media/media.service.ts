@@ -14,6 +14,7 @@ import { assertMediaReadable } from './media-access-policy'
 import { readDefaultMedia, defaultAvatar } from './default-media'
 import { ManagedMediaService } from '../managed-media/managed-media.service'
 import { AiModerationService } from '../ai-moderation/ai-moderation.service'
+import { ImageTransferService } from '../media-transfer/image-transfer.service'
 import { syncLinkedPlayerAvatar } from './linked-player-avatar'
 import type { Prisma } from '../generated/prisma/client'
 import type { MediaPurpose } from '../managed-media/managed-media.dto'
@@ -85,6 +86,7 @@ export class MediaService {
     @Inject(AuthService) private readonly authService: AuthService,
     @Optional() @Inject(AiModerationService) private readonly aiModeration?: AiModerationService,
     @Optional() @Inject(ManagedMediaService) private readonly managedMedia?: ManagedMediaService,
+    @Optional() @Inject(ImageTransferService) private readonly imageTransfers?: ImageTransferService,
   ) {}
 
   async submitManagedProfile(
@@ -271,8 +273,27 @@ export class MediaService {
     }
   }
 
-  async updateMyAvatar(authorization: string | undefined, dataUrl: string, requestId: string) {
+  private async resolveAvatarInput(
+    session: Awaited<ReturnType<AuthService['requireSession']>>,
+    input: string | { dataUrl?: string; imageUploadId?: string },
+  ): Promise<{ dataUrl: string; imageUploadId?: string }> {
+    if (typeof input === 'string') return { dataUrl: input }
+    if (input.dataUrl) return { dataUrl: input.dataUrl }
+    if (input.imageUploadId) {
+      if (!this.imageTransfers) throw badAvatar('图片分片上传服务暂不可用')
+      const [dataUrl] = await this.imageTransfers.resolveImages(session, [input.imageUploadId], 1)
+      return { dataUrl: dataUrl!, imageUploadId: input.imageUploadId }
+    }
+    throw badAvatar('请上传裁剪后的头像图片')
+  }
+
+  async updateMyAvatar(
+    authorization: string | undefined,
+    input: string | { dataUrl?: string; imageUploadId?: string },
+    requestId: string,
+  ) {
     const session = await this.authService.requireSession(authorization)
+    const { dataUrl, imageUploadId } = await this.resolveAvatarInput(session, input)
     if (
       this.managedMedia &&
       (await this.aiModeration?.requiresPreReview(
@@ -291,6 +312,7 @@ export class MediaService {
         },
         requestId,
       )
+      if (imageUploadId) await this.imageTransfers?.completeImages(session, [imageUploadId])
       return {
         avatar: {
           ...saved,
@@ -344,6 +366,7 @@ export class MediaService {
       await this.cleanupAvatarIfUnreferenced(stored.avatarUrl)
       throw error
     }
+    if (imageUploadId) await this.imageTransfers?.completeImages(session, [imageUploadId])
     if (previousUrl && previousUrl !== stored.avatarUrl)
       await this.cleanupAvatarIfUnreferenced(previousUrl)
     return {
@@ -355,7 +378,7 @@ export class MediaService {
   async updatePlayerAvatar(
     authorization: string | undefined,
     playerId: string,
-    dataUrl: string,
+    input: string | { dataUrl?: string; imageUploadId?: string },
     requestId: string,
   ) {
     const session = await this.authService.requireSession(authorization)
@@ -377,6 +400,7 @@ export class MediaService {
       select: { id: true, avatarUrl: true },
     })
     if (!player) throw notFound('球员不存在')
+    const { dataUrl, imageUploadId } = await this.resolveAvatarInput(session, input)
 
     if (
       this.managedMedia &&
@@ -396,6 +420,7 @@ export class MediaService {
         },
         requestId,
       )
+      if (imageUploadId) await this.imageTransfers?.completeImages(session, [imageUploadId])
       return {
         avatar: { ...saved, avatarUrl: defaultAvatar('player', playerId, player.avatarUrl) },
         publicationState: 'PENDING_REVIEW',
@@ -435,6 +460,7 @@ export class MediaService {
       await this.cleanupAvatarIfUnreferenced(stored.avatarUrl)
       throw error
     }
+    if (imageUploadId) await this.imageTransfers?.completeImages(session, [imageUploadId])
     if (player.avatarUrl && player.avatarUrl !== stored.avatarUrl) {
       await this.cleanupAvatarIfUnreferenced(player.avatarUrl)
     }

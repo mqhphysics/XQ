@@ -1,11 +1,13 @@
-import { Button, Picker, Text, View } from '@tarojs/components'
-import { useContext, useEffect, useState } from 'react'
+import { Button, Input, Picker, Text, View } from '@tarojs/components'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { useDidHide, useDidShow } from '@tarojs/taro'
+import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeDetailActiveContext } from '../native-navigation/detail-context.weapp'
-import { nativeReportApi } from '../match-report/repository.weapp'
 import { productConfigRepository } from '../product-config/product-config.repository'
 import { canReportMatch } from '../identity/entry-scope'
+import { openOfficialAppeal } from '../messages/official-appeal.weapp'
 import { useNativeCurrentUser } from '../product/current-user.weapp'
+import { NativeMatchReportDialog } from '../match-report/editor.weapp'
 import { openNativeTechnical } from '../native-navigation/index.weapp'
 import { request } from '../product/product.repository'
 import { campusRepository } from '../campus/campus.repository.h5'
@@ -13,57 +15,183 @@ import { realTournaments } from '../product/competition-scope.weapp'
 import { openMatch } from '../product/match-navigation'
 import { formatDate, formatTime } from '../product/product.format'
 import { technicalApi } from './repository.weapp'
-import { NativeMatchReportEntry } from '../match-report/editor.weapp'
 import type { MatchExperienceResponse } from '../product/product.types'
 import type { AccountCapabilities } from '../../../../../packages/contracts/src/product-config'
 import {
+  filterReporterMatches,
   sortReporterMatches,
   reporterMatchKind,
   reporterMatchLabel,
 } from './reporter-matches.logic.weapp'
 
+interface ReportPermissionWorkspace {
+  blockingReasons: string[]
+  permissions: {
+    isAdministrator: boolean
+    canRecordTechnical: boolean
+  }
+  inline: {
+    canStart: boolean
+    editor: boolean
+    completed: boolean
+    changeRequested: boolean
+  }
+}
+
+const RECORDER_ROLES = new Set([
+  'MATCH_REPORTER',
+  'TOURNAMENT_ADMIN',
+  'ORGANIZATION_ADMIN',
+  'PLATFORM_ADMIN',
+])
+
+interface EntryPermState {
+  phase: 'loading' | 'ready' | 'error'
+  hasScope: boolean
+  infoAllowed: boolean
+  infoReason: string
+  techAllowed: boolean
+  techReason: string
+}
+
 export function NativeTechnicalEntry({
   matchId,
   tournamentId,
   match,
-  onUpdated,
+  autoOpenReport = false,
 }: {
   matchId: string
   tournamentId: string
-  match: MatchExperienceResponse
-  onUpdated: (match: MatchExperienceResponse) => void
+  match?: MatchExperienceResponse
+  autoOpenReport?: boolean
 }) {
-  const user = useNativeCurrentUser(),
-    [allowed, setAllowed] = useState({ information: false, technical: false })
+  const user = useNativeCurrentUser()
+  const hasRecorderRole = Boolean(user?.roles?.some((item) => RECORDER_ROLES.has(item.role)))
+  const [entry, setEntry] = useState<EntryPermState>(() => ({
+    phase: hasRecorderRole ? 'loading' : 'ready',
+    hasScope: false,
+    infoAllowed: false,
+    infoReason: '',
+    techAllowed: false,
+    techReason: '',
+  }))
+  const [checkingInfo, setCheckingInfo] = useState(false)
+  const [checkingTech, setCheckingTech] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [lockModal, setLockModal] = useState<{ title: string; reason: string } | null>(null)
+  const pendingInfoTap = useRef(false)
+  const pendingTechTap = useRef(false)
+  const usedAutoOpen = useRef(false)
   const active = useContext(NativeDetailActiveContext)
   const [shown, setShown] = useState(true)
   useDidShow(() => setShown(true))
   useDidHide(() => setShown(false))
   useEffect(() => {
+    usedAutoOpen.current = false
+  }, [matchId])
+  useEffect(() => {
+    if (autoOpenReport && !usedAutoOpen.current && entry.phase === 'ready' && entry.infoAllowed) {
+      usedAutoOpen.current = true
+      setReportOpen(true)
+    }
+  }, [autoOpenReport, entry.phase, entry.infoAllowed])
+  useEffect(() => {
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
-    setAllowed({ information: false, technical: false })
+    setEntry((previous) => ({
+      phase: hasRecorderRole ? 'loading' : 'ready',
+      hasScope: previous.hasScope,
+      infoAllowed: false,
+      infoReason: '',
+      techAllowed: false,
+      techReason: '',
+    }))
+    const resolveTap = (next: EntryPermState) => {
+      if (pendingInfoTap.current) {
+        pendingInfoTap.current = false
+        setCheckingInfo(false)
+        if (next.infoAllowed) setReportOpen(true)
+        else
+          setLockModal({
+            title: '信息录入暂不可用',
+            reason: next.infoReason || '本场信息录入已锁定，暂无法直接编辑。如需协助请联系官方。',
+          })
+      }
+      if (pendingTechTap.current) {
+        pendingTechTap.current = false
+        setCheckingTech(false)
+        if (next.techAllowed) void openNativeTechnical(matchId)
+        else
+          setLockModal({
+            title: '技术统计暂不可用',
+            reason: next.techReason || '当前尚未开放或已被锁定，如需协助请联系官方。',
+          })
+      }
+    }
     const refresh = async () => {
       try {
         const caps = await productConfigRepository.getCapabilities()
+        if (!alive) return
         if (
           !caps.modules.matchReporting?.enabled ||
           !canReportMatch(caps.actions['matchReports.write'], caps.organizationId, {
             id: matchId,
             tournamentId,
           })
-        )
+        ) {
+          const reason =
+            caps.actions['matchReports.write']?.reason || '当前账号暂未获得本场比赛的记录权限'
+          const next: EntryPermState = {
+            phase: 'ready',
+            hasScope: false,
+            infoAllowed: false,
+            infoReason: reason,
+            techAllowed: false,
+            techReason: reason,
+          }
+          setEntry(next)
+          resolveTap(next)
           return
-        const workspace = await nativeReportApi.load(matchId)
+        }
+        const workspace = await request<ReportPermissionWorkspace>(
+          `/matches/${encodeURIComponent(matchId)}/report`,
+        )
         if (!alive) return
         const administrator = workspace.permissions.isAdministrator
-        setAllowed({
-          information:
-            administrator || Boolean(workspace.inline.canStart && !workspace.inline.completed),
-          technical: administrator || workspace.permissions.canRecordTechnical,
-        })
+        const infoAllowed =
+          administrator ||
+          Boolean(workspace.inline.canStart || (workspace.inline.editor && workspace.inline.completed))
+        const infoReason = infoAllowed
+          ? ''
+          : workspace.inline?.changeRequested
+            ? '修改申请已提交，正在等待赛事管理员审核解锁'
+            : workspace.blockingReasons?.[0] || '本场信息录入已锁定，暂无法直接编辑'
+        const techAllowed = administrator || workspace.permissions.canRecordTechnical
+        const techReason = techAllowed
+          ? ''
+          : workspace.blockingReasons?.[0] || '当前尚未开放技术统计记录或本场已锁定'
+        const next: EntryPermState = {
+          phase: 'ready',
+          hasScope: true,
+          infoAllowed,
+          infoReason,
+          techAllowed,
+          techReason,
+        }
+        setEntry(next)
+        resolveTap(next)
       } catch {
-        if (alive) setAllowed({ information: false, technical: false })
+        if (!alive) return
+        const next: EntryPermState = {
+          phase: 'error',
+          hasScope: hasRecorderRole,
+          infoAllowed: false,
+          infoReason: '录入权限校验失败，可稍后重试或联系官方核实',
+          techAllowed: false,
+          techReason: '技术统计权限校验失败，可稍后重试或联系官方核实',
+        }
+        setEntry(next)
+        resolveTap(next)
       } finally {
         if (alive) timer = setTimeout(() => void refresh(), 15000)
       }
@@ -71,22 +199,100 @@ export function NativeTechnicalEntry({
     if (user && shown && active) void refresh()
     return () => {
       alive = false
+      pendingInfoTap.current = false
+      pendingTechTap.current = false
+      setCheckingInfo(false)
+      setCheckingTech(false)
       if (timer) clearTimeout(timer)
     }
-  }, [user?.id, user?.organizationId, matchId, tournamentId, shown, active, match])
-  return allowed.information || allowed.technical ? (
-    <View className="native-recording-tools">
-      {allowed.information && (
-        <NativeMatchReportEntry match={match} onUpdated={onUpdated} compact />
-      )}
-      {allowed.technical && (
-        <Button className="native-recording-tool" onClick={() => void openNativeTechnical(matchId)}>
+  }, [user?.id, user?.organizationId, hasRecorderRole, matchId, tournamentId, shown, active, match])
+
+  const showTools = Boolean(user) && (hasRecorderRole || entry.hasScope)
+  if (!showTools) return null
+  const infoLocked = entry.phase !== 'loading' && !entry.infoAllowed
+  const techLocked = entry.phase !== 'loading' && !entry.techAllowed
+
+  return (
+    <>
+      <View className="native-recording-tools">
+        <Button
+          className={`native-recording-tool${infoLocked ? ' is-locked' : ''}`}
+          loading={checkingInfo}
+          onClick={() => {
+            if (entry.phase === 'loading') {
+              pendingInfoTap.current = true
+              setCheckingInfo(true)
+              return
+            }
+            if (entry.infoAllowed) {
+              setReportOpen(true)
+              return
+            }
+            setLockModal({
+              title: '信息录入暂不可用',
+              reason: entry.infoReason || '本场信息录入已锁定，暂无法直接编辑。如需协助请联系官方。',
+            })
+          }}
+        >
+          <View className="native-recording-tool__pen" aria-hidden />
+          <Text>录入信息</Text>
+        </Button>
+        <Button
+          className={`native-recording-tool${techLocked ? ' is-locked' : ''}`}
+          loading={checkingTech}
+          onClick={() => {
+            if (entry.phase === 'loading') {
+              pendingTechTap.current = true
+              setCheckingTech(true)
+              return
+            }
+            if (entry.techAllowed) {
+              void openNativeTechnical(matchId)
+              return
+            }
+            setLockModal({
+              title: '技术统计暂不可用',
+              reason: entry.techReason || '当前尚未开放或已被锁定，如有疑问请申诉联系官方。',
+            })
+          }}
+        >
           <View className="native-recording-tool__stats" aria-hidden />
           <Text>技术统计</Text>
         </Button>
+      </View>
+      {reportOpen && (
+        <NativeMatchReportDialog
+          matchId={matchId}
+          match={match}
+          onClose={() => setReportOpen(false)}
+        />
       )}
-    </View>
-  ) : null
+      {lockModal && (
+        <NativeDialog
+          title={lockModal.title}
+          onClose={() => setLockModal(null)}
+          footer={
+            <View className="native-recording-lock-actions">
+              <Button className="native-button" onClick={() => setLockModal(null)}>
+                知道了
+              </Button>
+              <Button
+                className="native-button native-button--primary"
+                onClick={() => {
+                  setLockModal(null)
+                  void openOfficialAppeal()
+                }}
+              >
+                申诉 / 联系官方纠错
+              </Button>
+            </View>
+          }
+        >
+          <Text className="native-note">{lockModal.reason}</Text>
+        </NativeDialog>
+      )}
+    </>
+  )
 }
 type EntryMatch = {
   recordingComplete?: boolean
@@ -114,6 +320,8 @@ export function NativeReporterMatches({
     [loading, setLoading] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [expanded, setExpanded] = useState(false)
+  const [query, setQuery] = useState('')
+  const [pendingOnly, setPendingOnly] = useState(false)
   useEffect(() => {
     let alive = true
     setLoading(true)
@@ -157,9 +365,15 @@ export function NativeReporterMatches({
     setMatches([])
     setExpanded(false)
     void Promise.all([
-      request<{ matches: EntryMatch[] }>(
-        `/public/tournaments/${encodeURIComponent(selected)}/schedule`,
-      ),
+      request<{ schedule: EntryMatch[] }>(
+        `/public/tournaments/${encodeURIComponent(selected)}/competition-data`,
+      )
+        .then((competition) => ({ matches: competition.schedule }))
+        .catch(() =>
+          request<{ matches: EntryMatch[] }>(
+            `/public/tournaments/${encodeURIComponent(selected)}/schedule`,
+          ),
+        ),
       technicalApi.overview(selected),
     ])
       .then(([data, overview]) => {
@@ -197,6 +411,8 @@ export function NativeReporterMatches({
       alive = false
     }
   }, [selected, caps, attempt])
+  const filtered = filterReporterMatches(matches, query, pendingOnly)
+  const hasFilter = Boolean(query.trim() || pendingOnly)
   return (
     <View className="native-reporter-matches">
       <View className="native-reporter-title-row">
@@ -217,6 +433,22 @@ export function NativeReporterMatches({
           </Picker>
         )}
       </View>
+      {matches.length > 0 && (
+        <View className="native-reporter-filter">
+          <Input
+            className="native-field"
+            placeholder="搜索球队名称…"
+            value={query}
+            onInput={(e) => setQuery(e.detail.value)}
+          />
+          <Button
+            className={`native-button${pendingOnly ? ' native-button--primary' : ''}`}
+            onClick={() => setPendingOnly((v) => !v)}
+          >
+            {pendingOnly ? '仅看待办 ✓' : '仅看待办'}
+          </Button>
+        </View>
+      )}
       {loading && <Text className="native-note">正在读取授权比赛…</Text>}
       {error && (
         <>
@@ -227,7 +459,10 @@ export function NativeReporterMatches({
       {!loading && !error && !matches.length && (
         <Text className="native-note">暂无可记录的比赛</Text>
       )}
-      {(expanded ? matches : matches.slice(0, 3)).map((match) => (
+      {!loading && !error && matches.length > 0 && !filtered.length && (
+        <Text className="native-note">没有符合条件的比赛</Text>
+      )}
+      {(expanded || hasFilter ? filtered : filtered.slice(0, 3)).map((match) => (
         <Button
           key={match.id}
           className={`native-reporter-match is-${reporterMatchKind(match)}`}
@@ -252,13 +487,13 @@ export function NativeReporterMatches({
           </Text>
         </Button>
       ))}
-      {matches.length > 3 && (
+      {!hasFilter && filtered.length > 3 && (
         <Button
           className="native-button native-reporter-expand"
           aria-expanded={expanded}
           onClick={() => setExpanded((value) => !value)}
         >
-          <Text>{expanded ? '收起' : `展开全部（${matches.length} 场）`}</Text>
+          <Text>{expanded ? '收起' : `展开全部（${filtered.length} 场）`}</Text>
           <View className={`native-reporter-expand__chevron${expanded ? ' is-expanded' : ''}`} />
         </Button>
       )}

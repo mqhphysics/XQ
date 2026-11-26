@@ -49,6 +49,13 @@ export async function verifyNativeAssets(root) {
       throw new Error(`底部导航图标缺少定位：${tab}`)
   const externalSvg = /url\(\s*["']?(?!data:|https?:|\/\/)[^)'"\s]+\.svg(?:[?'"\s)]|$)/i
   if (externalSvg.test(css)) throw new Error('WXSS中发现本地SVG文件背景，请恢复内联资源')
+  const commonJs = await readFile(join(root, 'common.js'), 'utf8').catch(() => null)
+  if (commonJs !== null) {
+    if (/http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?/.test(commonJs))
+      throw new Error('小程序发布产物包含本地调试地址 127.0.0.1/localhost，请检查云托管环境变量')
+    if (!commonJs.includes('prod-') && !commonJs.includes('callContainer'))
+      throw new Error('小程序发布产物未配置微信云托管环境 TARO_APP_API_PROXY_ENV')
+  }
   return {
     loginPng: true,
     inlineIcons: requiredIcons.length,

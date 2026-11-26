@@ -51,8 +51,9 @@ test('image chunks resume idempotently, refuse replacement and cannot cross acco
   try {
     const id = randomUUID(),
       source = 'data:image/png;base64,' + Buffer.alloc(900000, 7).toString('base64')
+    const expectedParts = Math.ceil(source.length / IMAGE_PART_CHARACTERS)
     const start = await f.service.begin('owner', id, source.length)
-    assert.equal(start.parts, 3)
+    assert.equal(start.parts, expectedParts)
     assert.equal(start.partCharacters, IMAGE_PART_CHARACTERS)
     assert.deepEqual(start.received, [])
     await assert.rejects(f.service.begin(undefined, id, source.length), status(401))
@@ -75,9 +76,12 @@ test('image chunks resume idempotently, refuse replacement and cannot cross acco
         source.slice(index * IMAGE_PART_CHARACTERS, (index + 1) * IMAGE_PART_CHARACTERS),
       )
     assert.deepEqual(await f.service.resolveImages(f.owner, [id], 9), [source])
-    assert.deepEqual((await f.service.begin('owner', id, source.length)).received, [0, 1, 2])
+    assert.deepEqual(
+      (await f.service.begin('owner', id, source.length)).received,
+      Array.from({ length: expectedParts }, (_, i) => i),
+    )
     await assert.rejects(f.service.resolveImages(f.owner, [id, id], 9), status(400))
-    await assert.rejects(f.service.part('owner', id, 3, 'invalid'), status(400))
+    await assert.rejects(f.service.part('owner', id, expectedParts, 'invalid'), status(400))
   } finally {
     await f.close()
   }

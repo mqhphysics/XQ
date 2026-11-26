@@ -26,6 +26,22 @@ test('published final placeholders use the declared semifinal numbers for both w
     { targetMatchId: 'third', side: 'HOME', source: { type: 'MATCH_LOSER', matchId: 'semi1' } },
     { targetMatchId: 'third', side: 'AWAY', source: { type: 'MATCH_LOSER', matchId: 'semi2' } },
   ])
+  assert.deepEqual(
+    finalSlots([
+      { ...fixtures[0]!, title: '女足决赛' },
+      { ...fixtures[1]!, title: '女足三四名赛' },
+      ...fixtures.slice(2),
+    ])?.slots.length,
+    4,
+  )
+  assert.deepEqual(
+    finalSlots([
+      { ...fixtures[0]!, title: '决赛：半决赛1胜者 vs 半决赛2胜者' },
+      { ...fixtures[1]!, title: '三四名赛：半决赛1负者 vs 半决赛2负者' },
+      ...fixtures.slice(2),
+    ])?.slots.length,
+    4,
+  )
   assert.equal(finalSlots(fixtures.slice(0, 3)), null)
   assert.equal(
     finalSlots([

@@ -36,6 +36,7 @@ import {
   useNativeHomeReady,
 } from '../../features/getting-started/home-ready.weapp'
 import { NativeWelcomeCard } from './welcome-card.weapp'
+import { NativeReporterPrompt } from '../../features/getting-started/reporter-prompt.weapp'
 const read = <T,>(key: string): T | undefined => {
   try {
     return Taro.getStorageSync<T>(key)
@@ -346,7 +347,10 @@ export function NativeCampusWelcome({ section = 'home' }: { section?: NativeSect
         onSkip={() => finish('SKIPPED')}
       />
     )
-  if (!phase || phase === 'waiting' || (!manual.current && section !== 'home')) return null
+  if (!phase) {
+    return <NativeReporterPrompt suppressed={section !== 'home' && section !== 'me'} />
+  }
+  if (phase === 'waiting' || (!manual.current && section !== 'home')) return null
   /* No mask of any kind until the home page has real content behind it. */
   if ((phase === 'welcome' || phase === 'prompt') && (!homeReady || section !== 'home')) return null
   if (phase === 'welcome') return <NativeWelcomeCard onClose={closeWelcome} />

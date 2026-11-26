@@ -333,6 +333,7 @@ page .public-account__avatar .user-avatar.user-avatar {
 }
 
 page .native-user-avatar.user-avatar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -357,6 +358,9 @@ page .native-user-avatar > .native-user-avatar__initial {
 }
 
 page .native-user-avatar > .native-user-avatar__image {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: block;
   flex: none;
   width: 100%;

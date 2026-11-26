@@ -88,7 +88,7 @@ export const officialIdentity = {
   id: 'official',
   displayName: '晓球赛事组',
   verificationLevel: 'STAFF_VERIFIED',
-  avatarUrl: null,
+  avatarUrl: '/api/media/defaults/official-matches-v2.webp',
   roles: [] as string[],
   official: true,
   messageable: false,

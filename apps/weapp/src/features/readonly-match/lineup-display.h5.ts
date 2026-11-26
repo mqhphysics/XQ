@@ -86,6 +86,7 @@ export function createLineupDisplay(
       keeperCandidates.find((player) => player.position === 'GOALKEEPER') ??
       keeperCandidates.find((player) => ['1', '0', '00'].includes(player.shirtNumber ?? '')) ??
       keeperCandidates.find((player) => player.shirtNumber === '55') ??
+      keeperCandidates.find((player) => player.position === 'DEFENDER') ??
       keeperCandidates[0]!
     remaining.splice(remaining.indexOf(keeper), 1)
     const scorers = [...remaining]

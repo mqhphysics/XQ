@@ -161,10 +161,10 @@ export function createCloudApiInterceptor(
         const value = char.codePointAt(0)!
         bytes += value <= 0x7f ? 1 : value <= 0x7ff ? 2 : value <= 0xffff ? 3 : 4
       }
-      if (bytes > 950000) throw new Error('图片或内容过大，请减少图片后重试')
+      if (bytes > 96000) throw new Error('图片或内容过大，请减少图片后重试')
     }
 
-    const timeout = Math.max(500, Math.min(15000, options.timeout || 8000))
+    const timeout = Math.max(500, Math.min(30000, options.timeout || 8000))
     const header: Record<string, unknown> = {}
     for (const key of Object.keys(options.header || {})) {
       if (key.toLowerCase() !== 'x-wx-service') header[key] = options.header![key]

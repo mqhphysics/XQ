@@ -188,6 +188,8 @@ export class NotificationActorDto {
   @ApiProperty() id!: string
   @ApiProperty() displayName!: string
   @ApiProperty({ type: String, nullable: true }) avatarUrl!: string | null
+  @ApiPropertyOptional({ type: Boolean }) official?: boolean
+  @ApiPropertyOptional({ type: String, nullable: true }) bio?: string | null
 }
 export class NotificationItemDto {
   @ApiProperty() id!: string

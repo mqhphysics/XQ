@@ -28,6 +28,7 @@ import type {
   RegistrationFeedbackDto,
 } from './auth.dto'
 import { hashPassword, verifyPassword } from './password'
+import { ensureWelcomeMessagesForUser } from '../social/official-accounts'
 import { assertRegistrationOpen } from './registration-policy'
 import { registrationCheck } from './registration-check'
 import { allocateUsername, reserveLoginAlias } from './usernames'
@@ -476,7 +477,7 @@ export class AuthService {
       })
       return this.createSession(tx, registeredUser, organizationId, request)
     }
-    return (
+    const session = await (
       email && this.emailCodes?.enabled
         ? this.emailCodes.withCode(
             email,
@@ -488,6 +489,10 @@ export class AuthService {
           )
         : this.prisma.$transaction(create)
     ).catch((error: unknown) => rethrowUniqueConflict(error, '用户名、学号或邮箱已被使用'))
+    await ensureWelcomeMessagesForUser(this.prisma, organizationId, session.user.id).catch(
+      () => 0,
+    )
+    return session
   }
 
   checkRegistration(

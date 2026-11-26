@@ -28,7 +28,7 @@ export function configureApp(app: INestApplication): void {
       response.vary('Authorization')
     } else if (
       request.headers.authorization ||
-      /^\/api\/(?:auth|me|admin|captain|messages|reports)(?:\/|$)/i.test(request.path)
+      /^\/api\/(?:auth|me|admin|captain|messages|reports|mcp)(?:\/|$)/i.test(request.path)
     ) {
       response.setHeader('Cache-Control', 'private, no-store')
       response.vary('Authorization')
@@ -43,12 +43,35 @@ export function configureApp(app: INestApplication): void {
     }
     next()
   })
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    if (!/^\/api\/mcp(?:\/|$)/i.test(request.path)) {
+      next()
+      return
+    }
+    response.setHeader('Access-Control-Allow-Origin', '*')
+    response.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
+    response.setHeader(
+      'Access-Control-Allow-Headers',
+      'accept, authorization, content-type, mcp-protocol-version, mcp-session-id, x-mcp-token, x-organization-id, x-request-id',
+    )
+    response.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id')
+    response.setHeader('Access-Control-Max-Age', '7200')
+    if (request.method === 'OPTIONS') {
+      response.status(204).end()
+      return
+    }
+    next()
+  })
   app.enableCors({
     origin: corsOriginMatcher(resolveCorsOrigins()),
     allowedHeaders: [
+      'accept',
       'authorization',
       'content-type',
       'idempotency-key',
+      'mcp-protocol-version',
+      'mcp-session-id',
+      'x-mcp-token',
       'x-organization-id',
       'x-dev-organization-id',
       'x-dev-role',
@@ -57,7 +80,7 @@ export function configureApp(app: INestApplication): void {
       'x-request-source',
       'if-none-match',
     ],
-    exposedHeaders: ['ETag'],
+    exposedHeaders: ['ETag', 'Mcp-Session-Id'],
     // Cache preflights (Chrome caps at 2 h) so each API call is not preceded by an OPTIONS RTT.
     maxAge: 7200,
   })

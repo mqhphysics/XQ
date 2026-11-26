@@ -19,8 +19,9 @@
   display: flex;
   align-items: stretch;
   gap: 8px;
-  flex: 0 0 44px;
-  height: 44px;
+  flex: none;
+  height: auto;
+  min-height: 0;
 }
 .native-record-match-controls .native-match-clock {
   flex: 1;
@@ -106,8 +107,11 @@
   height: 40px;
 }
 .native-record-board.is-compact .native-record-match-controls {
-  flex-basis: 38px;
-  height: 38px;
+  flex-basis: auto;
+  height: auto;
+}
+.native-record-board.is-compact .native-record-board__rows {
+  gap: 4px;
 }
 .native-record-board.is-compact .native-record-corner {
   min-height: 38px;
@@ -129,10 +133,14 @@
   line-height: 12px;
 }
 .native-record-board.is-compact .native-record-recent {
-  flex-basis: 20px;
-  height: 20px;
+  flex-basis: 24px;
+  height: 24px;
 }
-.native-record-board.is-compact .native-record-recent > text {
+.native-record-board.is-compact .native-record-recent__pill {
+  height: 22px;
+  padding: 0 8px;
+}
+.native-record-board.is-compact .native-record-recent__pill > text {
   font-size: 11px;
   line-height: 20px;
 }
@@ -314,36 +322,52 @@
   text-overflow: ellipsis;
   text-align: center;
 }
-/* Last three records */
+/* Last five records */
 .native-record-recent {
-  display: flex;
-  flex: 0 0 24px;
-  gap: 6px;
-  height: 24px;
-  overflow: hidden;
+  width: 100%;
+  flex: 0 0 28px;
+  height: 28px;
   white-space: nowrap;
 }
-.native-record-recent > text {
-  flex: 0 1 auto;
-  min-width: 0;
-  padding: 0 9px;
-  border-radius: 12px;
-  background: #fff;
-  color: #5b6b5f;
-  font-size: 12px;
-  line-height: 24px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.native-record-recent__track {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 100%;
+  height: 100%;
+  padding-right: 6px;
 }
-.native-record-recent > text.is-latest {
+.native-record-recent__pill {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
-  background: #1f6b45;
-  color: #fff;
+  height: 24px;
+  padding: 0 10px;
+  border: 1.5px solid #c9d8ca;
+  border-radius: 999px;
+  background: #ffffff;
+  box-sizing: border-box;
 }
-.native-record-recent > text.is-empty {
+.native-record-recent__pill > text {
+  color: #425a48;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.native-record-recent__pill.is-latest {
+  border-color: #1f6b45;
+  background: #1f6b45;
+}
+.native-record-recent__pill.is-latest > text {
+  color: #ffffff;
+}
+.native-record-recent__track > .is-empty {
   background: transparent;
   padding: 0 2px;
   color: #8a988c;
+  font-size: 12px;
+  line-height: 24px;
 }
 /* Event rows */
 .native-record-board--rows .native-record-board__rows {
@@ -393,6 +417,10 @@
 .native-record-key__label {
   font-size: 18px;
   font-weight: 800;
+  white-space: nowrap;
+}
+.native-record-key__label.is-long {
+  font-size: 15px;
 }
 .native-record-key__count {
   font-size: 13px;
@@ -705,13 +733,16 @@
     font-size: 13px;
   }
   .native-record-recent {
-    flex-basis: 30px;
-    height: 30px;
+    flex-basis: 32px;
+    height: 32px;
   }
-  .native-record-recent > text {
+  .native-record-recent__pill {
+    height: 28px;
+    padding: 0 12px;
+  }
+  .native-record-recent__pill > text {
     font-size: 13px;
-    line-height: 30px;
-    border-radius: 15px;
+    line-height: 24px;
   }
   .native-record-row__label {
     flex-basis: 56px;

@@ -21,7 +21,7 @@ export default defineAppConfig({
     'pages/favorites/index',
   ],
   subPackages: [
-    { root: 'recording', pages: ['technical/index'] },
+    { root: 'recording', pages: ['technical/index', 'guide/index'] },
     { root: 'social', pages: ['messages/index', 'compose/index', 'favorites/index'] },
   ],
   window: {

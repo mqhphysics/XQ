@@ -8,7 +8,10 @@ import { PublicShell } from '../../components/public-shell'
 import { DataState } from '../../components/public-ui'
 import { PostCard, ProductSection, TeamCrest } from '../../components/product-ui'
 import { NativePlayerFace } from '../../components/native-ui/player-face.weapp'
-import { HeroCarousel, type HeroPhoto } from '../../components/hero-carousel/index.weapp'
+import {
+  DEFAULT_HERO_PHOTOS,
+  HeroCarousel,
+} from '../../components/hero-carousel/index.weapp'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeMatchRow } from '../../components/native-match-row/index.weapp'
 import {
@@ -28,7 +31,7 @@ import type {
   SearchCategory,
   SearchResponse,
 } from '../../features/product/product.types'
-import { tournamentHeroSlides } from './home-announcements'
+import { buildHomeHeroSlides, tournamentHeroSlides } from './home-announcements'
 import { alternatingColumns } from './home-feed-layout'
 import {
   nativeAnnouncements,
@@ -50,6 +53,7 @@ import { useNativePanelVisible } from '../../components/native-navigation/panel-
 import { nativeRecommendationConfig } from '../../features/recommendation/config.weapp'
 import { useNativeCurrentUser } from '../../features/product/current-user.weapp'
 import { useNativeDetailHistory } from '../../features/native-navigation/index.weapp'
+import { recordSearchHistory, removeSearchHistoryItem } from './search-history.logic'
 import './index.weapp.scss'
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
@@ -71,6 +75,23 @@ function initialQuery() {
     return decodeURIComponent(raw.replace(/\+/g, ' '))
   } catch {
     return raw
+  }
+}
+
+function readSearchHistory(storageKey: string): string[] {
+  try {
+    const raw = Taro.getStorageSync<unknown>(storageKey)
+    return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function writeSearchHistory(storageKey: string, items: string[]) {
+  try {
+    Taro.setStorageSync(storageKey, items)
+  } catch {
+    /* Optional local history persistence. */
   }
 }
 export default function NativeHomeScreen() {
@@ -149,6 +170,11 @@ export default function NativeHomeScreen() {
   const [searching, setSearching] = useState(false),
     [searchError, setSearchError] = useState(''),
     [announcement, setAnnouncement] = useState<PostSummary | null>(null)
+  const historyKey = `xiaoqiu.home.search-history.v1:${feedUser?.organizationId || 'public'}:${feedUser?.id || 'guest'}`
+  const [historyList, setHistoryList] = useState<string[]>(() => readSearchHistory(historyKey))
+  useEffect(() => {
+    setHistoryList(readSearchHistory(historyKey))
+  }, [historyKey])
   const [noticesOpen, setNoticesOpen] = useState(false)
   const [focusPool, setFocusPool] = useState<{
     tournamentId: string
@@ -237,18 +263,24 @@ export default function NativeHomeScreen() {
   })
   const search = useCallback(
     async (text: string, selected: SearchCategory) => {
-      if (!text.trim()) {
+      const trimmed = text.trim()
+      if (!trimmed) {
         void Taro.showToast({ title: '请输入搜索内容', icon: 'none' })
         return
       }
       const ticket = ++sequence.current
+      setHistoryList((previous) => {
+        const next = recordSearchHistory(previous, trimmed)
+        writeSearchHistory(historyKey, next)
+        return next
+      })
       setSearchMode(true)
       setSearching(true)
       setResults(null)
       setSearchError('')
       void Taro.hideKeyboard()
       try {
-        const result = await productRepository.search(text.trim(), selected, home?.tournament.id)
+        const result = await productRepository.search(trimmed, selected, home?.tournament.id)
         if (sequence.current === ticket) setResults(result)
       } catch (reason) {
         if (sequence.current === ticket)
@@ -257,19 +289,40 @@ export default function NativeHomeScreen() {
         if (sequence.current === ticket) setSearching(false)
       }
     },
-    [home?.tournament.id],
+    [home?.tournament.id, historyKey],
   )
   useEffect(() => {
     if (getCurrentInstance().router?.params.search === '1' && query.trim())
       void search(query, category)
   }, [])
-  const closeSearch = () => {
+  const clearSearchQuery = useCallback(() => {
     sequence.current++
+    setQuery('')
+    setResults(null)
+    setSearchError('')
+    setSearching(false)
+  }, [])
+  const closeSearch = useCallback(() => {
+    sequence.current++
+    setQuery('')
+    setCategory('ALL')
     setSearchMode(false)
     setResults(null)
     setSearchError('')
     setSearching(false)
-  }
+    void Taro.hideKeyboard().catch(() => {})
+  }, [])
+  useEffect(() => {
+    const onHomeSection = (section: string) => {
+      if (section === 'home') closeSearch()
+    }
+    Taro.eventCenter.on('xiaoqiu:native-section-reselect', onHomeSection)
+    Taro.eventCenter.on('xiaoqiu:native-main-section', onHomeSection)
+    return () => {
+      Taro.eventCenter.off('xiaoqiu:native-section-reselect', onHomeSection)
+      Taro.eventCenter.off('xiaoqiu:native-main-section', onHomeSection)
+    }
+  }, [closeSearch])
   const like = async (post: PostSummary) => {
     if (!readSession()) {
       void Taro.showToast({ title: '登录后可以点赞', icon: 'none' })
@@ -312,17 +365,15 @@ export default function NativeHomeScreen() {
       likes.current.delete(post.id)
     }
   }
-  const photoPosts = home
-    ? tournamentHeroSlides(home.announcements).filter((post) =>
-        Boolean(resolveMediaUrl(post.imageUrl)),
+  const announcements = home ? nativeAnnouncements(home) : []
+  const heroEntries = home
+    ? buildHomeHeroSlides(
+        tournamentHeroSlides(home.announcements),
+        announcements,
+        DEFAULT_HERO_PHOTOS,
+        resolveMediaUrl,
       )
     : []
-  const photos: HeroPhoto[] = photoPosts.map((post) => ({
-    src: resolveMediaUrl(post.imageUrl)!,
-    alt: post.title?.trim() || '赛事公告',
-    title: post.title?.trim() || '赛事公告',
-  }))
-  const announcements = home ? nativeAnnouncements(home) : []
   return (
     <PublicShell
       active="home"
@@ -349,11 +400,11 @@ export default function NativeHomeScreen() {
                   .trim()
               }
               seasonName={home?.tournament.seasonName}
-              {...(photos.length
+              {...(heroEntries.length
                 ? {
-                    photos,
+                    photos: heroEntries,
                     onSelect: (index: number) => {
-                      const post = photoPosts[index]
+                      const post = heroEntries[index]?.post
                       if (post) setAnnouncement(post)
                     },
                   }
@@ -382,6 +433,7 @@ export default function NativeHomeScreen() {
             confirmType="search"
             placeholder="搜索球员、球队、比赛或动态"
             value={query}
+            onFocus={() => setSearchMode(true)}
             onInput={(event) => {
               setQuery(event.detail.value)
               if (!event.detail.value.trim()) {
@@ -393,6 +445,18 @@ export default function NativeHomeScreen() {
             }}
             onConfirm={() => void search(query, category)}
           />
+          {query.length > 0 && (
+            <Button
+              hoverClass="native-press"
+              hoverStartTime={0}
+              hoverStayTime={60}
+              className="native-home-search__clear"
+              aria-label="清空搜索关键词"
+              onClick={clearSearchQuery}
+            >
+              ×
+            </Button>
+          )}
           <Button
             hoverClass="native-press"
             hoverStartTime={0}
@@ -405,25 +469,86 @@ export default function NativeHomeScreen() {
         </View>
         {searchMode ? (
           <View className="native-home-search-results">
-            <View className="native-search-toolbar">
-              <View className="native-search-categories">
-                {categories.map((item) => (
-                  <Button
-                    hoverClass="native-press"
-                    hoverStartTime={0}
-                    hoverStayTime={60}
-                    className={category === item.key ? 'is-active' : ''}
-                    key={item.key}
-                    onClick={() => {
-                      setCategory(item.key)
-                      if (query.trim()) void search(query, item.key)
-                    }}
-                  >
-                    {item.label}
-                  </Button>
-                ))}
+            {(searching || results || searchError) && (
+              <View className="native-search-toolbar">
+                <View className="native-search-categories">
+                  {categories.map((item) => (
+                    <Button
+                      hoverClass="native-press"
+                      hoverStartTime={0}
+                      hoverStayTime={60}
+                      className={category === item.key ? 'is-active' : ''}
+                      key={item.key}
+                      onClick={() => {
+                        setCategory(item.key)
+                        if (query.trim()) void search(query, item.key)
+                      }}
+                    >
+                      {item.label}
+                    </Button>
+                  ))}
+                </View>
               </View>
-            </View>
+            )}
+            {!searching && !results && !searchError && (
+              <View className="native-search-history">
+                <View className="native-search-history__head">
+                  <Text className="native-search-history__title">搜索历史</Text>
+                  {historyList.length > 0 && (
+                    <Button
+                      hoverClass="native-press"
+                      hoverStartTime={0}
+                      hoverStayTime={60}
+                      className="native-search-history__clear"
+                      onClick={() => {
+                        setHistoryList([])
+                        writeSearchHistory(historyKey, [])
+                      }}
+                    >
+                      清空
+                    </Button>
+                  )}
+                </View>
+                {historyList.length > 0 ? (
+                  <View className="native-search-history__items">
+                    {historyList.map((term) => (
+                      <View className="native-search-history__chip" key={term}>
+                        <Button
+                          hoverClass="native-press"
+                          hoverStartTime={0}
+                          hoverStayTime={60}
+                          className="native-search-history__term"
+                          onClick={() => {
+                            setQuery(term)
+                            void search(term, category)
+                          }}
+                        >
+                          {term}
+                        </Button>
+                        <Button
+                          hoverClass="native-press"
+                          hoverStartTime={0}
+                          hoverStayTime={60}
+                          className="native-search-history__remove"
+                          aria-label={`删除搜索历史 ${term}`}
+                          onClick={() => {
+                            setHistoryList((previous) => {
+                              const next = removeSearchHistoryItem(previous, term)
+                              writeSearchHistory(historyKey, next)
+                              return next
+                            })
+                          }}
+                        >
+                          ×
+                        </Button>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <Text className="native-note">暂无搜索历史</Text>
+                )}
+              </View>
+            )}
             {searching && <DataState kind="loading" title="正在搜索" />}
             {searchError && (
               <DataState
@@ -499,8 +624,15 @@ export default function NativeHomeScreen() {
                 )}
                 {(feed?.items ?? home.posts).length ? (
                   <View className="native-home-feed">
-                    {alternatingColumns(feed?.items ?? home.posts, wide ? 3 : 2, (post) =>
-                      Boolean(post.imageUrl || post.imageUrls?.length),
+                    {alternatingColumns(
+                      feed?.items ?? home.posts,
+                      wide ? 3 : 2,
+                      (post) => Boolean(post.imageUrl || post.imageUrls?.length),
+                      (post) => {
+                        const hasImg = Boolean(post.imageUrl || post.imageUrls?.length)
+                        const textLen = (post.title?.length ?? 0) * 1.4 + Math.min(90, post.body?.length ?? 0)
+                        return (hasImg ? 240 : 60) + textLen + (post.tags?.length ? 28 : 0)
+                      },
                     ).map((posts, column) => (
                       <View className="native-home-feed__column" key={column}>
                         {posts.map((post) => (
@@ -576,13 +708,26 @@ export default function NativeHomeScreen() {
         >
           <Text className="native-note">{formatDate(announcement.publishedAt)}</Text>
           <Text className="native-announcement-body">{announcement.body}</Text>
-          {announcement.imageUrl && (
-            <Image
-              className="native-announcement-image"
-              mode="widthFix"
-              src={resolveMediaUrl(announcement.imageUrl)!}
-            />
-          )}
+          {(() => {
+            const images = (
+              announcement.imageUrls?.length
+                ? announcement.imageUrls
+                : announcement.imageUrl
+                  ? [announcement.imageUrl]
+                  : []
+            )
+              .map((u) => resolveMediaUrl(u))
+              .filter((u): u is string => Boolean(u))
+            return images.map((src) => (
+              <Image
+                key={src}
+                className="native-announcement-image"
+                mode="widthFix"
+                src={src}
+                onClick={() => void Taro.previewImage({ current: src, urls: images })}
+              />
+            ))
+          })()}
         </NativeDialog>
       )}
     </PublicShell>

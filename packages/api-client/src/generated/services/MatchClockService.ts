@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { MatchClockDto } from '../models/MatchClockDto';
 import type { StartMatchClockDto } from '../models/StartMatchClockDto';
+import type { UpdateMatchLiveStateDto } from '../models/UpdateMatchLiveStateDto';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -37,6 +38,26 @@ export class MatchClockService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/matches/{matchId}/start',
+            path: {
+                'matchId': matchId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * @param matchId
+     * @param requestBody
+     * @returns MatchClockDto
+     * @throws ApiError
+     */
+    public static matchClockControllerUpdateLiveState(
+        matchId: string,
+        requestBody: UpdateMatchLiveStateDto,
+    ): CancelablePromise<MatchClockDto> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/matches/{matchId}/live-state',
             path: {
                 'matchId': matchId,
             },

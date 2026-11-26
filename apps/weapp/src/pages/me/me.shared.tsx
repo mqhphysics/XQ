@@ -370,6 +370,10 @@ function ProfilePanel({
       {isOrganizationAdmin && <AdminIdentityDirectory />}
       {avatarOpen && (
         <AvatarCropper
+          currentImageUrl={user.avatarUrl || '/api/media/defaults/user-avatar-01-v1.webp'}
+          currentLabel={
+            user.avatarUrl && !/\/defaults\//.test(user.avatarUrl) ? '当前头像' : '默认头像'
+          }
           onCancel={() => setAvatarOpen(false)}
           onConfirm={async (dataUrl) => {
             const result = await productRepository.uploadAvatar(dataUrl)

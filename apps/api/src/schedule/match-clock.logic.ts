@@ -1,4 +1,4 @@
-import type { MatchClockDto } from './match-clock.dto'
+import { LIVE_CLOCK_PHASES, type LiveClockPhase, type MatchClockDto } from './match-clock.dto'
 import type { AuthenticatedSession } from '../auth/auth.service'
 
 export const AUTO_START_GRACE_MS = 10 * 60000
@@ -11,7 +11,15 @@ export type ClockMatch = {
   scheduledStartAt: Date | null
   actualStartedAt: Date | null
   actualEndedAt: Date | null
+  livePhase?: string | null
+  livePhaseChangedAt?: Date | null
+  liveStreamUrl?: string | null
 }
+
+function isLiveClockPhase(value: string | null | undefined): value is LiveClockPhase {
+  return !!value && (LIVE_CLOCK_PHASES as readonly string[]).includes(value)
+}
+
 export function clockAdministrator(
   session: AuthenticatedSession | null | undefined,
   match: ClockMatch,
@@ -30,6 +38,21 @@ export function clockAdministrator(
     )
   )
 }
+
+export function clockScopedReporter(
+  session: AuthenticatedSession | null | undefined,
+  match: ClockMatch,
+) {
+  if (!session || session.organizationId !== match.organizationId) return false
+  if (clockAdministrator(session, match)) return true
+  return session.user.roles.some(
+    (role) =>
+      role.role === 'MATCH_REPORTER' &&
+      ((role.scopeType === 'MATCH' && role.scopeId.toLowerCase() === match.id) ||
+        (role.scopeType === 'TOURNAMENT' && role.scopeId.toLowerCase() === match.tournamentId)),
+  )
+}
+
 export function clockStartPermission(
   session: AuthenticatedSession | null | undefined,
   match: ClockMatch,
@@ -42,22 +65,32 @@ export function clockStartPermission(
   )
     return false
   if (clockAdministrator(session, match)) return true
+  if (!clockScopedReporter(session, match)) return false
   return (
-    !!match.scheduledStartAt &&
-    now >= match.scheduledStartAt.getTime() - 30 * 60000 &&
-    session.user.roles.some(
-      (role) =>
-        role.role === 'MATCH_REPORTER' &&
-        ((role.scopeType === 'MATCH' && role.scopeId.toLowerCase() === match.id) ||
-          (role.scopeType === 'TOURNAMENT' && role.scopeId.toLowerCase() === match.tournamentId)),
-    )
+    match.status === 'LIVE' ||
+    (!!match.scheduledStartAt && now >= match.scheduledStartAt.getTime() - 30 * 60000)
   )
 }
+
+export function clockStreamPermission(
+  session: AuthenticatedSession | null | undefined,
+  match: ClockMatch,
+) {
+  if (
+    !session ||
+    session.organizationId !== match.organizationId ||
+    !['SCHEDULED', 'LIVE'].includes(match.status)
+  )
+    return false
+  return clockScopedReporter(session, match)
+}
+
 export function matchClockView(
   match: ClockMatch,
   rules: unknown,
   now = Date.now(),
   permitted = false,
+  streamPermitted = permitted,
 ): MatchClockDto {
   const config = (
     rules as {
@@ -69,30 +102,68 @@ export function matchClockView(
     intervalMinutes = config?.intervalMinutes ?? (periodMinutes <= 20 ? 10 : 20)
   const planned = match.scheduledStartAt?.getTime() ?? null
   const autoStartsAt = planned === null ? null : planned + AUTO_START_GRACE_MS
-  const started =
+  const manualLivePhase = isLiveClockPhase(match.livePhase) ? match.livePhase : null
+  const unavailable = ['DRAFT', 'POSTPONED', 'CANCELLED'].includes(match.status)
+  const endedByMatch = Boolean(match.actualEndedAt) || match.status === 'FINISHED'
+
+  let started =
     match.actualStartedAt?.getTime() ??
     (autoStartsAt !== null && now >= autoStartsAt ? planned! + AUTO_START_OFFSET_MS : null)
-  const startSource = match.actualStartedAt ? 'MANUAL' : started !== null ? 'AUTO' : 'PENDING'
+  if (started === null && manualLivePhase && !unavailable && !endedByMatch) {
+    started = match.livePhaseChangedAt?.getTime() ?? now
+  }
+
+  const startSource =
+    match.actualStartedAt || manualLivePhase
+      ? 'MANUAL'
+      : started !== null
+        ? 'AUTO'
+        : 'PENDING'
   const basis = started ?? (planned === null ? null : planned + AUTO_START_OFFSET_MS)
   const period = periodMinutes * 60000,
     interval = intervalMinutes * 60000
   const end = basis === null ? null : basis + periods * period + Math.max(0, periods - 1) * interval
   const firstEnd = periods > 1 && basis !== null ? basis + period : null
   const secondStart = firstEnd === null ? null : firstEnd + interval
-  const unavailable = ['DRAFT', 'POSTPONED', 'CANCELLED'].includes(match.status)
+  const activeManualPhase = !unavailable && !endedByMatch ? manualLivePhase : null
   const ended =
     match.actualEndedAt?.getTime() ??
-    (end !== null && (now >= end || match.status === 'FINISHED') ? end : null)
+    (endedByMatch
+      ? (end ?? now)
+      : !activeManualPhase && end !== null && now >= end
+        ? end
+        : null)
+
   let phase: MatchClockDto['phase'] = unavailable
     ? 'UNAVAILABLE'
     : ended !== null
       ? 'FINISHED'
-      : started === null
-        ? 'PENDING'
-        : 'FIRST_HALF'
+      : activeManualPhase
+        ? activeManualPhase
+        : started === null
+          ? 'PENDING'
+          : 'FIRST_HALF'
+
   let playing = 0,
     phaseElapsed = 0
-  if (started !== null) {
+  if (activeManualPhase && !unavailable && ended === null) {
+    const changedAt = match.livePhaseChangedAt?.getTime() ?? started ?? now
+    if (activeManualPhase === 'FIRST_HALF') {
+      const elapsed = Math.max(0, now - (started ?? changedAt))
+      playing = elapsed
+      phaseElapsed = elapsed
+    } else if (activeManualPhase === 'HALF_TIME') {
+      playing = period
+      phaseElapsed = Math.max(0, now - changedAt)
+    } else if (activeManualPhase === 'SECOND_HALF') {
+      const elapsed = Math.max(0, now - changedAt)
+      playing = period + elapsed
+      phaseElapsed = elapsed
+    } else {
+      playing = periods * period
+      phaseElapsed = Math.max(0, now - changedAt)
+    }
+  } else if (started !== null) {
     let remaining = Math.max(0, Math.min(now, ended ?? now) - started)
     for (let index = 0; index < periods; index++) {
       const used = Math.min(period, remaining)
@@ -115,6 +186,7 @@ export function matchClockView(
     }
   }
   const iso = (value: number | null) => (value === null ? null : new Date(value).toISOString())
+  const activeMatchWindow = !unavailable && !endedByMatch && phase !== 'FINISHED'
   return {
     serverNow: new Date(now).toISOString(),
     scheduledStartAt: iso(planned),
@@ -122,6 +194,9 @@ export function matchClockView(
     startedAt: iso(started),
     startSource,
     phase,
+    livePhase: activeManualPhase,
+    livePhaseChangedAt: activeManualPhase ? iso(match.livePhaseChangedAt?.getTime() ?? null) : null,
+    liveStreamUrl: !unavailable && !endedByMatch ? (match.liveStreamUrl ?? null) : null,
     periodMinutes,
     intervalMinutes,
     periods,
@@ -132,5 +207,7 @@ export function matchClockView(
     secondHalfStartsAt: iso(secondStart),
     endedAt: iso(ended),
     canStart: permitted && phase === 'PENDING' && !unavailable,
+    canManageLive: permitted && activeMatchWindow,
+    canEditStream: streamPermitted && activeMatchWindow,
   }
 }

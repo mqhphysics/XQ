@@ -8,7 +8,10 @@ export type MatchClockDto = {
     autoStartsAt: string | null;
     startedAt: string | null;
     startSource: 'MANUAL' | 'AUTO' | 'PENDING';
-    phase: 'PENDING' | 'FIRST_HALF' | 'HALF_TIME' | 'SECOND_HALF' | 'FINISHED' | 'UNAVAILABLE';
+    phase: 'PENDING' | 'FIRST_HALF' | 'HALF_TIME' | 'SECOND_HALF' | 'PENALTY_SHOOTOUT' | 'FINISHED' | 'UNAVAILABLE';
+    livePhase?: 'FIRST_HALF' | 'HALF_TIME' | 'SECOND_HALF' | 'PENALTY_SHOOTOUT' | null;
+    livePhaseChangedAt?: string | null;
+    liveStreamUrl?: string | null;
     periodMinutes: number;
     intervalMinutes: number;
     periods: number;
@@ -19,4 +22,6 @@ export type MatchClockDto = {
     secondHalfStartsAt: string | null;
     endedAt: string | null;
     canStart: boolean;
+    canManageLive: boolean;
+    canEditStream: boolean;
 };

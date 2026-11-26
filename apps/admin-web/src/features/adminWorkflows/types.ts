@@ -140,10 +140,13 @@ export interface OfficialResults {
   groups: unknown[]
   confirmedResults: {
     id: string
+    groupId?: string | null
     homeTeamId: string
     awayTeamId: string
     homeScore: number
     awayScore: number
+    homePenaltyScore?: number | null
+    awayPenaltyScore?: number | null
     status: string
     decision: string
     confirmedReportVersion?: number

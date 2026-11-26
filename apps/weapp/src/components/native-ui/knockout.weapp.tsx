@@ -129,6 +129,7 @@ function Branch({
 }
 function CupMatch({ match }: { match: CupMatchView }) {
   const scored = match.homeScore !== null && match.awayScore !== null
+  const penalty = match.homePenaltyScore !== null && match.awayPenaltyScore !== null
   return (
     <Button
       className="native-cup-match"
@@ -148,6 +149,11 @@ function CupMatch({ match }: { match: CupMatchView }) {
                 ? formatTime(match.scheduledStartAt)
                 : 'VS'}
           </Text>
+          {penalty && (
+            <Text className="native-cup-match__penalty">
+              ({match.homePenaltyScore}:{match.awayPenaltyScore})
+            </Text>
+          )}
           {match.scheduledStartAt && (
             <Text className="native-cup-match__time">
               {knockoutMatchTime(match.scheduledStartAt, true)}

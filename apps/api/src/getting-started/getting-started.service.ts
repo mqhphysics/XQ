@@ -7,6 +7,7 @@ import type { Prisma } from '../generated/prisma/client'
 import { centerError } from '../admin-center/admin-center.policy'
 import { assertCaptainCapacity } from '../roster/captain-limit'
 import { fixedCaptainFacts } from '../common/official-personnel'
+import { ensureWelcomeMessagesForUser } from '../social/official-accounts'
 import type {
   GettingStartedActionDto,
   GettingStartedCompleteDto,
@@ -257,7 +258,11 @@ export class GettingStartedService {
     const added = await this.write(auth, 'match', body, requestId, (tx, actor) =>
       this.inherit(tx, actor, requestId),
     )
-    return this.read(auth, added as string[])
+    const data = await this.read(auth, added as string[])
+    await ensureWelcomeMessagesForUser(this.prisma, data.user.organizationId, data.user.id).catch(
+      () => 0,
+    )
+    return data
   }
   async claim(auth: string | undefined, body: GettingStartedPlayerClaimDto, requestId: string) {
     const added = await this.write(auth, 'player', body, requestId, async (tx, actor) => {
@@ -292,7 +297,11 @@ export class GettingStartedService {
       }
       return this.inherit(tx, actor, requestId)
     })
-    return this.read(auth, added as string[])
+    const data = await this.read(auth, added as string[])
+    await ensureWelcomeMessagesForUser(this.prisma, data.user.organizationId, data.user.id).catch(
+      () => 0,
+    )
+    return data
   }
   async complete(auth: string | undefined, body: GettingStartedCompleteDto, requestId: string) {
     await this.write(auth, 'complete', body, requestId, async (tx, actor) => {

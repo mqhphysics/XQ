@@ -11,5 +11,6 @@ import { MatchClockController } from './match-clock.controller'
   controllers: [ScheduleController, MatchClockController],
   imports: [DatabaseModule, AuthModule],
   providers: [ScheduleService, MatchClockService],
+  exports: [ScheduleService],
 })
 export class ScheduleModule {}

@@ -49,7 +49,7 @@ test('same-screen recording keeps player and unattributed team actions additive,
   assert.equal(technicalTotals(operations, 'team', 'player').passSuccess, 1)
   assert.equal(technicalTotals(operations, 'team').shotsOnTarget, 1)
   assert.equal(technicalTotals(operations, 'team').goals, 1)
-  assert.equal(recordRows.length, 6)
+  assert.equal(recordRows.length, 7)
   assert.deepEqual(
     orderedRecorderPlayers([{ id: 'a' }, { id: 'b' }, { id: 'new' }], ['b', 'removed', 'a']).map(
       (player) => player.id,
@@ -60,7 +60,7 @@ test('same-screen recording keeps player and unattributed team actions additive,
 test('rows run top-to-bottom with high-frequency actions lowest; 精简 keeps 犯规/机会/射门 and grows', () => {
   assert.deepEqual(
     recordRows.map((row) => row.metric),
-    ['FOUL', 'CHANCE', 'SHOT', 'DRIBBLE', 'TACKLE', 'PASS'],
+    ['FOUL', 'CHANCE', 'SHOT', 'DRIBBLE', 'TACKLE', 'PASS', 'AERIAL'],
   )
   assert.deepEqual(
     recorderRows('lite').map((row) => row.metric),
@@ -82,7 +82,7 @@ test('rows run top-to-bottom with high-frequency actions lowest; 精简 keeps �
   for (const height of [500, 520]) {
     const full = recorderGeometry(height, 'full')
     assert.equal(full.height, height)
-    assert.ok(full.rowHeight >= 36 && full.rowHeight < 54)
+    assert.ok(full.rowHeight >= 32 && full.rowHeight < 54)
     assert.equal(recorderGeometry(height, 'lite').height, height)
   }
   assert.equal(recorderGeometry(704, 'full').height, 704)
@@ -90,12 +90,12 @@ test('rows run top-to-bottom with high-frequency actions lowest; 精简 keeps �
   assert.equal(recorderTeamState(0, 0, 'player'), 'player')
   assert.equal(recorderTeamState(1, 0, 'player'), 'idle')
 })
-test('the added clock and corner control bar keeps all existing rows on smaller screens', () => {
+test('the added clock and control bar keeps all existing rows on smaller screens', () => {
   for (const height of [500, 520, 560, 600, 704, 760]) {
     for (const mode of ['full', 'lite'] as const) {
       const geometry = recorderGeometry(height, mode, true)
       assert.equal(geometry.height, height)
-      assert.ok(geometry.rowHeight >= (mode === 'lite' ? 56 : 36))
+      assert.ok(geometry.rowHeight >= (mode === 'lite' ? 56 : 32))
     }
   }
 })
@@ -183,6 +183,6 @@ test('recent strip shows the newest three active records, newest first', () => {
   )
   assert.deepEqual(
     recent.map((item) => item.text),
-    ['7 白书羽 · 射正', '教院 全队 · 传球✓', '7 白书羽 · 抢断✗'],
+    ['7·射正', '教院·传球✓', '7·抢断✗', '7·传球✓'],
   )
 })

@@ -9,7 +9,9 @@ import Taro from '@tarojs/taro'
 import { NativePrivacyNotice } from './privacy.weapp'
 import { ReportModal } from '../report-modal/index.weapp'
 import { gettingStartedEvent } from '../../features/getting-started/repository.weapp'
+import { openNativeReporterGuide } from '../../features/native-navigation/index.weapp'
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
+import { readSession } from '../../features/product/session'
 import { NativeDialog } from './index.weapp'
 import { setNativeFpsMeter, useNativeFpsMeter } from './fps-meter.weapp'
 import {
@@ -148,6 +150,21 @@ export function NativeSettings({ onClose }: { onClose: () => void }) {
       >
         使用引导
       </Button>
+      {readSession()?.user.roles?.some((item) =>
+        ['MATCH_REPORTER', 'ORGANIZATION_ADMIN', 'PLATFORM_ADMIN', 'TOURNAMENT_ADMIN'].includes(
+          item.role,
+        ),
+      ) && (
+        <Button
+          className="native-menu-row"
+          onClick={() => {
+            onClose()
+            void openNativeReporterGuide()
+          }}
+        >
+          信息录入引导
+        </Button>
+      )}
       <View className="native-settings-about" onLongPress={showDiagnostics}>
         <Text>晓球{process.env.TARO_APP_VERSION ? ` v${process.env.TARO_APP_VERSION}` : ''}</Text>
         {diagnostics && <Text className="native-settings-about__diagnostics">{diagnostics}</Text>}

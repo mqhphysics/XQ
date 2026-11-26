@@ -6,5 +6,7 @@ export type BlockedUserDto = {
     id: string;
     displayName: string;
     avatarUrl: string | null;
+    official?: boolean;
+    bio?: string | null;
     createdAt: string;
 };

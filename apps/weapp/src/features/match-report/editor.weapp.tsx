@@ -1,11 +1,15 @@
 import { nativeMatchReportChanged } from '../product/native-refresh.weapp'
 import { Button, Input, Picker, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WriteMatchReportDto } from '../../../../../packages/api-client/src/generated/index'
+import { DataState } from '../../components/public-ui'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
+import { DIALOG_FOCUS_EVENT } from '../../components/native-ui/dialog-viewport.weapp'
+import { lineupPlanRepository } from '../captain-roster/lineup-plan.repository'
 import { readSession } from '../product/session'
-import { productRepository } from '../product/product.repository'
+import { createClientActionId, productRepository } from '../product/product.repository'
+import { openOfficialAppeal } from '../messages/official-appeal.weapp'
 import type { MatchExperienceResponse } from '../product/product.types'
 import {
   nativeReportApi,
@@ -14,8 +18,149 @@ import {
   type ReportFields,
   type ReportEvent,
 } from './repository.weapp'
-import { resizeGoals, creditedSide } from './form.logic'
+import {
+  applyAiResultToFields,
+  creditedSide,
+  effectivePenaltyRounds,
+  penaltyFieldState,
+  resizeGoals,
+  resizePenaltyRounds,
+  setPenaltyKickPlayer,
+  togglePenaltyKick,
+} from './form.logic'
+import { NativeOfficialSheetSection } from './official-sheet.weapp'
 import './editor.weapp.scss'
+
+const STARTER_FORMATIONS = [
+  [3, 3, 1],
+  [2, 3, 2],
+  [3, 2, 2],
+] as const
+
+function buildStarterLineupPayload(
+  players: Array<{ id: string; shirtNumber: string | null }>,
+  starterIds: string[],
+  seed: string,
+) {
+  const starterSet = new Set(starterIds)
+  const selected = players.filter((p) => starterSet.has(p.id)).slice(0, 8)
+  const shape =
+    STARTER_FORMATIONS[
+      [...seed].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % STARTER_FORMATIONS.length
+    ]!
+  const slots: Array<{
+    slotId: string
+    label: string
+    x: number
+    y: number
+    playerId: string | null
+  }> = [{ slotId: 'gk', label: 'GK', x: 50, y: 90, playerId: null }]
+  for (const [line, count] of shape.entries())
+    for (let i = 0; i < count; i++)
+      slots.push({
+        slotId: `line-${line}-${i}`,
+        label: ['DF', 'MF', 'FW'][line]!,
+        x: ((i + 1) * 100) / (count + 1),
+        y: [68, 44, 20][line]!,
+        playerId: null,
+      })
+  const preference = (p: { shirtNumber: string | null }) =>
+    ['0', '00', '1'].includes(p.shirtNumber || '')
+      ? 'GK'
+      : [2, 3, 4, 5].includes(Number(p.shirtNumber))
+        ? 'DF'
+        : [7, 9, 10, 11].includes(Number(p.shirtNumber))
+          ? 'FW'
+          : 'MF'
+  const remaining = [...selected].sort(
+    (a, b) => Number(preference(b) === 'GK') - Number(preference(a) === 'GK'),
+  )
+  for (const slot of slots) {
+    if (!remaining.length) break
+    const preferred = remaining.findIndex((p) => preference(p) === slot.label)
+    slot.playerId = remaining.splice(preferred < 0 ? 0 : preferred, 1)[0]!.id
+  }
+  const assigned = new Set(slots.flatMap((slot) => (slot.playerId ? [slot.playerId] : [])))
+  return {
+    formation: shape.join('-'),
+    format: 8 as const,
+    slots,
+    benchPlayerIds: players.filter((p) => !assigned.has(p.id)).map((p) => p.id),
+  }
+}
+
+async function syncStarterLineups(
+  workspace: ReportWorkspace,
+  tournamentId: string,
+  matchId: string,
+  starters: { HOME: string[]; AWAY: string[] },
+) {
+  for (const side of ['HOME', 'AWAY'] as const) {
+    const ids = starters[side]
+    if (!ids.length) continue
+    const team = side === 'HOME' ? workspace.homeTeam : workspace.awayTeam
+    if (!team.id) continue
+    try {
+      const plans = await lineupPlanRepository.list(team.id)
+      const payload = buildStarterLineupPayload(team.players, ids, team.id)
+      if (ids.length === 8 && team.rosterSnapshotId) {
+        const existing = plans.items.find(
+          (item) => item.kind === 'MATCH_LINEUP' && item.matchId === matchId,
+        )
+        const saved = await lineupPlanRepository.save(
+          team.id,
+          {
+            ...(existing ? { planId: existing.id } : {}),
+            name: existing?.name || '比赛日首发阵容',
+            kind: 'MATCH_LINEUP',
+            expectedVersion: existing?.version ?? 0,
+            tournamentId,
+            matchId,
+            rosterSnapshotId: team.rosterSnapshotId,
+            payload,
+          },
+          createClientActionId('lineup'),
+        )
+        await lineupPlanRepository.publish(
+          team.id,
+          saved.id,
+          'CONFIRM',
+          saved.version,
+          createClientActionId('lineup'),
+        )
+      } else if (!plans.items.some((item) => item.isDefault)) {
+        const name = '录入勾选首发（站位暂定）'
+        const existing = plans.items.find((item) => item.kind === 'TACTIC' && item.name === name)
+        const saved = await lineupPlanRepository.save(
+          team.id,
+          {
+            ...(existing ? { planId: existing.id } : {}),
+            name,
+            kind: 'TACTIC',
+            expectedVersion: existing?.version ?? 0,
+            tournamentId: null,
+            matchId: null,
+            rosterSnapshotId: null,
+            payload,
+          },
+          createClientActionId('lineup'),
+        )
+        if (ids.length === 8) {
+          await lineupPlanRepository.publish(
+            team.id,
+            saved.id,
+            'DEFAULT',
+            saved.version,
+            createClientActionId('lineup'),
+          )
+        }
+      }
+    } catch {
+      // Non-blocking: reporters without team captain/admin lineup access still keep saved match reports.
+    }
+  }
+}
+
 const labels = {
   GOAL: '进球',
   OWN_GOAL: '乌龙球',
@@ -23,6 +168,73 @@ const labels = {
   RED_CARD: '红牌',
   SUBSTITUTION: '换人',
 }
+
+function NumericComboInput({
+  id,
+  value,
+  maxLength,
+  maxNumber,
+  placeholder,
+  disabled = false,
+  allowClear = true,
+  variant = 'default',
+  onChange,
+}: {
+  id: string
+  value: string
+  maxLength: number
+  maxNumber: number
+  placeholder: string
+  disabled?: boolean
+  allowClear?: boolean
+  variant?: 'default' | 'required' | 'valid'
+  onChange: (next: string) => void
+}) {
+  const options = useMemo(() => {
+    const items = Array.from({ length: maxNumber + 1 }, (_, i) => String(i))
+    if (allowClear) items.push('清空')
+    return items
+  }, [maxNumber, allowClear])
+  const pickerIndex =
+    value !== '' && /^\d+$/.test(value) ? Math.min(maxNumber, Math.max(0, Number(value))) : 0
+  return (
+    <View
+      className={`native-num-combo${variant === 'required' ? ' native-num-combo--required' : variant === 'valid' ? ' native-num-combo--valid' : ''}`}
+    >
+      <Input
+        id={id}
+        className="native-num-combo__input"
+        type="number"
+        adjustPosition={false}
+        alwaysEmbed
+        maxlength={maxLength}
+        placeholder={placeholder}
+        placeholderStyle="font-size:23rpx;color:#8c9a8d;"
+        value={value}
+        disabled={disabled}
+        onFocus={() => Taro.eventCenter?.trigger(DIALOG_FOCUS_EVENT, id)}
+        onInput={(e) => onChange(e.detail.value.replace(/\D/g, '').slice(0, maxLength))}
+      />
+      <Picker
+        className="native-num-combo__picker"
+        mode="selector"
+        range={options}
+        value={pickerIndex}
+        disabled={disabled}
+        onChange={(e) => {
+          const chosen = options[Number(e.detail.value)]
+          if (chosen === undefined) return
+          onChange(chosen === '清空' ? '' : chosen)
+        }}
+      >
+        <View className="native-num-combo__trigger" aria-label={`选择${placeholder}`}>
+          <View className="native-select__chevron" />
+        </View>
+      </Picker>
+    </View>
+  )
+}
+
 type Draft = { baseVersion: number; fields: ReportFields; pending: WriteMatchReportDto | null }
 function initial(match: MatchExperienceResponse, ws: ReportWorkspace): ReportFields {
   const f = ws.latest?.fields
@@ -58,26 +270,54 @@ function initial(match: MatchExperienceResponse, ws: ReportWorkspace): ReportFie
     reportId,
   )
 }
-export function NativeMatchReportEntry({
-  match,
-  onUpdated,
-  compact = false,
+
+export function NativeMatchReportDialog({
+  matchId,
+  match: initialMatch,
+  onClose,
+  onSaved,
+  guideWorkspace,
+  onGuideSave,
 }: {
-  match: MatchExperienceResponse
-  onUpdated: (m: MatchExperienceResponse) => void
-  compact?: boolean
+  matchId: string
+  match?: MatchExperienceResponse | undefined
+  onClose: () => void
+  onSaved?: (() => void) | undefined
+  guideWorkspace?: ReportWorkspace | undefined
+  onGuideSave?:
+    | ((
+        action: WriteMatchReportDto['action'],
+        fields: ReportFields,
+        starters: { HOME: string[]; AWAY: string[] },
+      ) => void)
+    | undefined
 }) {
-  const [open, setOpen] = useState(false),
+  const isGuide = Boolean(guideWorkspace && onGuideSave)
+  const [match, setMatch] = useState<MatchExperienceResponse | null>(null),
     [workspace, setWorkspace] = useState<ReportWorkspace | null>(null),
     [fields, setFields] = useState<ReportFields | null>(null),
-    [busy, setBusy] = useState(false),
+    [busy, setBusy] = useState(!isGuide),
     [error, setError] = useState(''),
     [reason, setReason] = useState(''),
-    [waiting, setWaiting] = useState(false)
+    [waiting, setWaiting] = useState(false),
+    [dirty, setDirty] = useState(false),
+    [staleDraft, setStaleDraft] = useState(false),
+    [startersOpen, setStartersOpen] = useState(false),
+    [startersTouched, setStartersTouched] = useState(false),
+    [starters, setStarters] = useState<{ HOME: string[]; AWAY: string[] }>({
+      HOME: [],
+      AWAY: [],
+    })
+  const penaltyState = fields
+    ? penaltyFieldState(Boolean(workspace?.isKnockout), fields)
+    : 'neutral'
   const lock = useRef(false),
     pending = useRef<WriteMatchReportDto | null>(null)
   const user = readSession()?.user,
-    key = user ? `xiaoqiu.report.native-draft.v1:${user.organizationId}:${user.id}:${match.id}` : ''
+    key =
+      !isGuide && user
+        ? `xiaoqiu.report.native-draft.v1:${user.organizationId}:${user.id}:${matchId}`
+        : ''
   const store = (
     f: ReportFields,
     command: WriteMatchReportDto | null = null,
@@ -91,17 +331,52 @@ export function NativeMatchReportEntry({
       } satisfies Draft)
   }
   const load = async (clear = false) => {
+    if (isGuide && guideWorkspace && initialMatch) {
+      setMatch(initialMatch)
+      setWorkspace(guideWorkspace)
+      const initSide = (teamId: string, rosterIds: Set<string>) =>
+        (initialMatch.lineups.find((l) => l.team.id === teamId)?.players ?? [])
+          .filter((p) => p.starter && rosterIds.has(p.id))
+          .map((p) => p.id)
+          .slice(0, 8)
+      setStarters({
+        HOME: initSide(guideWorkspace.homeTeam.id, new Set(guideWorkspace.homeTeam.players.map((p) => p.id))),
+        AWAY: initSide(guideWorkspace.awayTeam.id, new Set(guideWorkspace.awayTeam.players.map((p) => p.id))),
+      })
+      setFields(initial(initialMatch, guideWorkspace))
+      setError('')
+      setBusy(false)
+      setDirty(false)
+      return
+    }
     if (lock.current) return
     lock.current = true
-    setOpen(true)
     setBusy(true)
     setError('')
     setFields(null)
     pending.current = null
     setWaiting(false)
+    setDirty(false)
+    setStaleDraft(false)
+    setStartersOpen(false)
+    setStartersTouched(false)
     try {
-      let ws = await nativeReportApi.load(match.id)
+      const [matchData, loadedWs] = await Promise.all([
+        productRepository.getMatch(matchId, true),
+        nativeReportApi.load(matchId),
+      ])
+      setMatch(matchData)
+      let ws = loadedWs
       setWorkspace(ws)
+      const initSide = (teamId: string, rosterIds: Set<string>) =>
+        (matchData.lineups.find((l) => l.team.id === teamId)?.players ?? [])
+          .filter((p) => p.starter && rosterIds.has(p.id))
+          .map((p) => p.id)
+          .slice(0, 8)
+      setStarters({
+        HOME: initSide(ws.homeTeam.id, new Set(ws.homeTeam.players.map((p) => p.id))),
+        AWAY: initSide(ws.awayTeam.id, new Set(ws.awayTeam.players.map((p) => p.id))),
+      })
       let draft: Draft | undefined = key ? Taro.getStorageSync<Draft>(key) : undefined
       if (clear) {
         if (key) Taro.removeStorageSync(key)
@@ -114,17 +389,22 @@ export function NativeMatchReportEntry({
         return
       }
       if (!ws.inline?.canStart) {
-        setError(ws.blockingReasons?.[0] || '本场记录已锁定，请按原流程申请修改')
+        setError(
+          ws.inline?.changeRequested
+            ? '修改申请已提交，正在等待赛事管理员审核解锁'
+            : ws.blockingReasons?.[0] || '本场记录已锁定，请按原流程申请修改',
+        )
         return
       }
       if (draft && draft.baseVersion !== ws.reportVersion) {
+        setStaleDraft(true)
         setError('云端记录已更新，本机草稿已保留。可核对后读取云端版本。')
         return
       }
-      ws = await nativeReportApi.begin(match.id)
+      ws = await nativeReportApi.begin(matchId)
       if (!ws.editorToken) throw Error('未取得编辑凭据，请重试')
       setWorkspace(ws)
-      const next = draft?.fields || initial(match, ws)
+      const next = draft?.fields || initial(matchData, ws)
       setFields(next)
       store(next, null, ws.reportVersion || 0)
     } catch (e) {
@@ -134,11 +414,17 @@ export function NativeMatchReportEntry({
       setBusy(false)
     }
   }
+  const loadRef = useRef(load)
+  loadRef.current = load
+  useEffect(() => {
+    void loadRef.current()
+  }, [matchId, isGuide])
   const edit = (next: ReportFields) => {
     if (lock.current || pending.current) return
     try {
-      store(next)
+      if (!isGuide) store(next)
       setFields(next)
+      setDirty(true)
       setError('')
     } catch {
       setError('本机草稿暂时无法保存，请稍后重试')
@@ -153,9 +439,25 @@ export function NativeMatchReportEntry({
       ),
     })
   const save = async (action: WriteMatchReportDto['action']) => {
-    if (!fields || !workspace || lock.current) return
+    if (!fields || !workspace || !match || lock.current) return
     if (!pending.current && (fields.homeScore === '' || fields.awayScore === '')) {
       setError('请填写双方比分')
+      return
+    }
+    if (!pending.current && action === 'CONFIRM_SCORE' && penaltyState !== 'neutral') {
+      if (penaltyState === 'required') {
+        setError('淘汰赛常规时间平局，请填写双方点球大战比分')
+        return
+      }
+      if (penaltyState === 'tied') {
+        setError('点球大战比分不能相同，请填写决出胜负的点球结果')
+        return
+      }
+    }
+    if (isGuide && onGuideSave) {
+      setDirty(false)
+      onGuideSave(action, fields, starters)
+      onClose()
       return
     }
     const command = pending.current || {
@@ -177,22 +479,21 @@ export function NativeMatchReportEntry({
     setWaiting(true)
     try {
       store(fields, command)
-      await nativeReportApi.save(match.id, command)
+      await nativeReportApi.save(matchId, command)
+      if (startersTouched && (starters.HOME.length > 0 || starters.AWAY.length > 0)) {
+        await syncStarterLineups(workspace, match.tournamentId, matchId, starters)
+      }
       Taro.eventCenter.trigger(nativeMatchReportChanged)
       pending.current = null
       setWaiting(false)
+      setDirty(false)
       if (key) Taro.removeStorageSync(key)
-      setOpen(false)
       void Taro.showToast({
         title: action === 'SAVE_LIVE' || action === 'SAVE_SCORE' ? '信息已暂存' : '赛果已确认',
         icon: 'none',
       })
-      void productRepository
-        .getMatch(match.id, true)
-        .then(onUpdated)
-        .catch(() => {
-          void Taro.showToast({ title: '已保存，比赛页暂时未刷新', icon: 'none' })
-        })
+      onSaved?.()
+      onClose()
     } catch (e) {
       const status = (e as { statusCode?: number }).statusCode
       if (status && status < 500) {
@@ -219,263 +520,530 @@ export function NativeMatchReportEntry({
     )
       await load(true)
   }
-  return (
-    <>
+  const footer = fields ? (
+    waiting && pending.current ? (
       <Button
-        className={
-          compact
-            ? 'native-recording-tool'
-            : 'native-button native-button--primary native-match-report-entry'
-        }
-        loading={busy}
+        className="native-button native-button--primary"
         disabled={busy}
-        onClick={() => void load()}
+        onClick={() => pending.current && void save(pending.current.action)}
       >
-        {compact && <View className="native-recording-tool__pen" aria-hidden />}
-        <Text>{compact ? '录入信息' : '录入比赛信息'}</Text>
+        重试原保存
       </Button>
-      {open && (
-        <NativeDialog
-          title="录入比赛信息"
-          className="native-report-dialog"
-          compact={false}
-          busy={busy}
-          onClose={() => setOpen(false)}
-          footer={
-            fields ? (
-              waiting && pending.current ? (
-                <Button
-                  className="native-button native-button--primary"
-                  disabled={busy}
-                  onClick={() => pending.current && void save(pending.current.action)}
-                >
-                  重试原保存
-                </Button>
-              ) : (
-                <>
-                  <Button
-                    className="native-button"
-                    disabled={busy || workspace?.officialResult.status === 'FINISHED'}
-                    onClick={() => void save('SAVE_LIVE')}
-                  >
-                    比赛中 · 暂存信息
-                  </Button>
-                  <Button
-                    className="native-button native-button--primary"
-                    disabled={busy}
-                    onClick={() => void save('CONFIRM_SCORE')}
-                  >
-                    已完赛 · 确认赛果
-                  </Button>
-                </>
-              )
-            ) : undefined
-          }
+    ) : (
+      <View className="native-report-page__footer-actions">
+        <Button
+          className="native-button"
+          disabled={busy || workspace?.officialResult.status === 'FINISHED'}
+          onClick={() => void save('SAVE_LIVE')}
         >
-          {error && <Text className="native-error">{error}</Text>}
-          {!fields && (
-            <Button className="native-button" disabled={busy} onClick={() => void replace()}>
-              读取云端版本
+          比赛中 · 暂存信息
+        </Button>
+        <Button
+          className="native-button native-button--primary"
+          disabled={busy}
+          onClick={() => void save('CONFIRM_SCORE')}
+        >
+          已完赛 · 确认赛果
+        </Button>
+      </View>
+    )
+  ) : undefined
+  return (
+    <NativeDialog
+      title="录入比赛信息"
+      className="native-report-dialog"
+      compact={false}
+      busy={busy}
+      unsavedChanges={!isGuide && dirty}
+      onClose={onClose}
+      footer={footer}
+    >
+      {!workspace && !error && busy && <DataState kind="loading" title="正在读取录入信息" />}
+      {error && <Text className="native-error">{error}</Text>}
+      {!fields && error && (
+        <Button
+          className="native-button native-report-appeal"
+          onClick={() => {
+            void openOfficialAppeal()
+          }}
+        >
+          申诉 / 联系官方纠错
+        </Button>
+      )}
+      {!fields && staleDraft && (
+        <Button className="native-button" disabled={busy} onClick={() => void replace()}>
+          读取云端版本
+        </Button>
+      )}
+      {!fields &&
+        workspace?.inline?.editor &&
+        workspace.inline.completed &&
+        (workspace.inline.changeRequested ? (
+          <Text className="native-note">
+            已提交修改申请，等待赛事管理员审核解锁后即可重新编辑。
+          </Text>
+        ) : (
+          <>
+            <Input
+              id="report-change-reason"
+              className="native-field"
+              adjustPosition={false}
+              alwaysEmbed
+              placeholder="修改原因"
+              value={reason}
+              maxlength={240}
+              onFocus={() => Taro.eventCenter?.trigger(DIALOG_FOCUS_EVENT, 'report-change-reason')}
+              onInput={(e) => setReason(e.detail.value)}
+            />
+            <Button
+              className="native-button"
+              disabled={busy || reason.trim().length < 2}
+              onClick={() => {
+                setBusy(true)
+                void nativeReportApi
+                  .requestChange(matchId, reason.trim())
+                  .then((ws) => {
+                    setWorkspace(ws)
+                    setError('修改申请已提交')
+                  })
+                  .catch((e) => setError(e.message))
+                  .finally(() => setBusy(false))
+              }}
+            >
+              申请修改
             </Button>
-          )}
-          {!fields && workspace?.inline?.editor && workspace.inline.completed && (
+          </>
+        ))}
+      {fields && workspace && (
+        <View className="native-report-form">
+          <View className="native-report-score-row">
+            {(['HOME', 'AWAY'] as const).map((side) => (
+              <View key={side}>
+                <Text>{side === 'HOME' ? workspace.homeTeam.name : workspace.awayTeam.name}</Text>
+                <NumericComboInput
+                  id={`report-score-${side.toLowerCase()}`}
+                  value={side === 'HOME' ? fields.homeScore : fields.awayScore}
+                  maxLength={2}
+                  maxNumber={30}
+                  placeholder="比分"
+                  disabled={busy || waiting}
+                  onChange={(next) => edit(resizeGoals(fields, side, next, reportId))}
+                />
+              </View>
+            ))}
+          </View>
+          {workspace.isKnockout && (
             <>
-              <Input
-                className="native-field"
-                placeholder="修改原因"
-                value={reason}
-                maxlength={240}
-                onInput={(e) => setReason(e.detail.value)}
-              />
-              <Button
-                className="native-button"
-                disabled={busy || reason.trim().length < 2}
-                onClick={() => {
-                  setBusy(true)
-                  void nativeReportApi
-                    .requestChange(match.id, reason.trim())
-                    .then((ws) => {
-                      setWorkspace(ws)
-                      setError('修改申请已提交')
-                    })
-                    .catch((e) => setError(e.message))
-                    .finally(() => setBusy(false))
-                }}
-              >
-                申请修改
-              </Button>
-            </>
-          )}
-          {fields && workspace && (
-            <View className="native-report-form">
-              <View className="native-report-score-row">
+              <View className="native-report-penalty">
                 {(['HOME', 'AWAY'] as const).map((side) => (
-                  <View key={side}>
-                    <Text>
-                      {side === 'HOME' ? workspace.homeTeam.name : workspace.awayTeam.name}
-                    </Text>
-                    <Input
-                      className="native-field"
-                      type="number"
-                      maxlength={2}
-                      placeholder="比分"
-                      value={side === 'HOME' ? fields.homeScore : fields.awayScore}
-                      disabled={busy || waiting}
-                      onInput={(e) =>
-                        edit(
-                          resizeGoals(
-                            fields,
-                            side,
-                            e.detail.value.replace(/\D/g, '').slice(0, 2),
-                            reportId,
-                          ),
-                        )
-                      }
-                    />
-                  </View>
+                  <NumericComboInput
+                    key={side}
+                    id={`report-penalty-${side.toLowerCase()}`}
+                    value={side === 'HOME' ? fields.homePenaltyScore : fields.awayPenaltyScore}
+                    maxLength={2}
+                    maxNumber={30}
+                    placeholder={side === 'HOME' ? '点球大战（主队）' : '点球大战（客队）'}
+                    variant={
+                      penaltyState === 'valid'
+                        ? 'valid'
+                        : penaltyState === 'neutral'
+                          ? 'default'
+                          : 'required'
+                    }
+                    disabled={busy || waiting}
+                    onChange={(next) =>
+                      edit({
+                        ...fields,
+                        [side === 'HOME' ? 'homePenaltyScore' : 'awayPenaltyScore']: next,
+                      })
+                    }
+                  />
                 ))}
               </View>
-              {workspace.isKnockout && (
-                <View className="native-report-penalty">
-                  {(['HOME', 'AWAY'] as const).map((side) => (
-                    <Input
-                      key={side}
-                      className="native-field"
-                      type="number"
-                      maxlength={2}
-                      placeholder={side === 'HOME' ? '主队点球（选填）' : '客队点球（选填）'}
-                      value={side === 'HOME' ? fields.homePenaltyScore : fields.awayPenaltyScore}
-                      disabled={busy || waiting}
-                      onInput={(e) =>
-                        edit({
-                          ...fields,
-                          [side === 'HOME' ? 'homePenaltyScore' : 'awayPenaltyScore']:
-                            e.detail.value.replace(/\D/g, '').slice(0, 2),
-                        })
-                      }
-                    />
-                  ))}
-                </View>
+              {penaltyState === 'required' && (
+                <Text className="native-report-penalty-hint">
+                  淘汰赛常规时间战平，确认赛果需填写决出胜负的点球比分
+                </Text>
               )}
-              <Text className="native-report-events-label">比赛事件（选填）</Text>
-              {fields.events.map((event, index) => {
-                const team = event.side === 'HOME' ? workspace.homeTeam : workspace.awayTeam,
-                  players = team.players,
-                  beneficiary =
-                    creditedSide(event) === 'HOME' ? workspace.homeTeam : workspace.awayTeam
-                return (
-                  <View className="native-report-event" key={event.clientEventId}>
-                    <View className="native-report-event-heading">
-                      <Text>
-                        {beneficiary.name} · {labels[event.kind]} {index + 1}
+              {penaltyState === 'tied' && (
+                <Text className="native-report-penalty-hint">
+                  点球大战比分不能相同，请填写决出胜负的点球结果
+                </Text>
+              )}
+              {penaltyState !== 'neutral' &&
+                (() => {
+                  const rounds = effectivePenaltyRounds(fields)
+                  const kicks = fields.penaltyKicks ?? []
+                  return (
+                    <View className="native-report-shootout">
+                      <View className="native-report-shootout__head">
+                        <Text className="native-report-shootout__title">
+                          点球逐轮（点击记录进/失）
+                        </Text>
+                        <View className="native-report-shootout__round-btns">
+                          {rounds > 5 && (
+                            <Button
+                              className="native-button native-report-shootout__round-btn"
+                              disabled={busy || waiting}
+                              onClick={() => edit(resizePenaltyRounds(fields, rounds - 1))}
+                            >
+                              - 减一轮
+                            </Button>
+                          )}
+                          {rounds < 30 && (
+                            <Button
+                              className="native-button native-report-shootout__round-btn"
+                              disabled={busy || waiting}
+                              onClick={() => edit(resizePenaltyRounds(fields, rounds + 1))}
+                            >
+                              + 加一轮
+                            </Button>
+                          )}
+                        </View>
+                      </View>
+                      <View className="native-report-shootout__grid">
+                        {(['HOME', 'AWAY'] as const).map((side) => {
+                          const team = side === 'HOME' ? workspace.homeTeam : workspace.awayTeam
+                          const takerOptions = [
+                            '未选球员',
+                            ...team.players.map((p) => `${p.shirtNumber || '—'} · ${p.displayName}`),
+                          ]
+                          return (
+                            <View className="native-report-shootout__row" key={side}>
+                              <Text className="native-report-shootout__side">
+                                {team.name.slice(0, 3)}
+                              </Text>
+                              <View className="native-report-shootout__balls">
+                                {Array.from({ length: rounds }, (_, idx) => {
+                                  const round = idx + 1
+                                  const kick = kicks.find(
+                                    (k) => k.round === round && k.side === side,
+                                  )
+                                  const playerIndex = kick?.playerId
+                                    ? team.players.findIndex((p) => p.id === kick.playerId) + 1
+                                    : 0
+                                  const playerObj = kick?.playerId
+                                    ? team.players.find((p) => p.id === kick.playerId)
+                                    : undefined
+                                  return (
+                                    <View className="native-report-shootout__cell" key={round}>
+                                      <Button
+                                        className={`native-button native-report-shootout__ball${
+                                          kick?.outcome === 'SCORED'
+                                            ? ' is-scored'
+                                            : kick?.outcome === 'MISSED'
+                                              ? ' is-missed'
+                                              : ''
+                                        }`}
+                                        disabled={busy || waiting}
+                                        onClick={() => edit(togglePenaltyKick(fields, round, side))}
+                                      >
+                                        {kick?.outcome === 'SCORED'
+                                          ? '✓'
+                                          : kick?.outcome === 'MISSED'
+                                            ? '×'
+                                            : `${round}`}
+                                      </Button>
+                                      <Picker
+                                        mode="selector"
+                                        range={takerOptions}
+                                        value={playerIndex}
+                                        disabled={busy || waiting}
+                                        onChange={(event) => {
+                                          const chosen =
+                                            team.players[Number(event.detail.value) - 1]
+                                          edit(
+                                            setPenaltyKickPlayer(
+                                              fields,
+                                              round,
+                                              side,
+                                              chosen?.id ?? '',
+                                            ),
+                                          )
+                                        }}
+                                      >
+                                        <Text className="native-report-shootout__taker">
+                                          {playerObj
+                                            ? `${playerObj.shirtNumber || ''} ${playerObj.displayName}`.trim()
+                                            : `第${round}轮`}
+                                        </Text>
+                                      </Picker>
+                                    </View>
+                                  )
+                                })}
+                              </View>
+                            </View>
+                          )
+                        })}
+                      </View>
+                    </View>
+                  )
+                })()}
+            </>
+          )}
+          <View className="native-report-starters">
+            <Button
+              className="native-button native-report-starters__toggle"
+              disabled={busy || waiting}
+              onClick={() => setStartersOpen((value) => !value)}
+            >
+              {`首发名单勾选（选填 · 主 ${starters.HOME.length}/8 · 客 ${starters.AWAY.length}/8）${startersOpen ? ' ▴' : ' ▾'}`}
+            </Button>
+            {startersOpen && (
+              <>
+                {(['HOME', 'AWAY'] as const).map((side) => {
+                  const team = side === 'HOME' ? workspace.homeTeam : workspace.awayTeam
+                  const selectedIds = starters[side]
+                  return (
+                    <View className="native-report-starters__team" key={side}>
+                      <Text className="native-report-starters__team-title">
+                        {team.name}（已选 {selectedIds.length}/8 人）
                       </Text>
-                      {(event.kind === 'GOAL' || event.kind === 'OWN_GOAL') && (
-                        <Picker
-                          range={['进球', '乌龙球']}
-                          value={event.kind === 'OWN_GOAL' ? 1 : 0}
-                          disabled={busy || waiting}
-                          onChange={(e) => {
-                            const own = Number(e.detail.value) === 1,
-                              credit = creditedSide(event)
-                            patch(event, {
-                              kind: own ? 'OWN_GOAL' : 'GOAL',
-                              side: own ? (credit === 'HOME' ? 'AWAY' : 'HOME') : credit,
-                              playerId: '',
-                              relatedPlayerId: '',
-                            })
-                          }}
-                        >
-                          <View className="native-select">
-                            <Text>{labels[event.kind]}</Text>
-                            <View className="native-select__chevron" />
-                          </View>
-                        </Picker>
-                      )}
+                      <View className="native-report-starters__chips">
+                        {team.players.map((player) => {
+                          const picked = selectedIds.includes(player.id)
+                          return (
+                            <Button
+                              key={player.id}
+                              className={`native-button native-report-starter-chip${picked ? ' is-selected' : ''}`}
+                              disabled={busy || waiting}
+                              onClick={() => {
+                                if (!picked && selectedIds.length >= 8) {
+                                  void Taro.showToast({
+                                    title: '每队首发最多勾选8人',
+                                    icon: 'none',
+                                  })
+                                  return
+                                }
+                                setStartersTouched(true)
+                                setDirty(true)
+                                setStarters((prev) => ({
+                                  ...prev,
+                                  [side]: picked
+                                    ? prev[side].filter((id) => id !== player.id)
+                                    : [...prev[side], player.id],
+                                }))
+                              }}
+                            >
+                              {`${player.shirtNumber || '—'} · ${player.displayName}`}
+                            </Button>
+                          )
+                        })}
+                      </View>
                     </View>
-                    <View className="native-report-event-clock">
-                      <Input
-                        className="native-field"
-                        type="number"
-                        maxlength={3}
-                        placeholder="分钟"
-                        value={event.minute}
-                        disabled={busy || waiting}
-                        onInput={(e) =>
-                          patch(event, { minute: e.detail.value.replace(/\D/g, '').slice(0, 3) })
-                        }
-                      />
-                      <Text>+</Text>
-                      <Input
-                        className="native-field"
-                        type="number"
-                        maxlength={2}
-                        placeholder="补时"
-                        value={event.addedMinute}
-                        disabled={busy || waiting}
-                        onInput={(e) =>
-                          patch(event, {
-                            addedMinute: e.detail.value.replace(/\D/g, '').slice(0, 2),
-                          })
-                        }
-                      />
-                    </View>
+                  )
+                })}
+              </>
+            )}
+          </View>
+          <Text className="native-report-events-label">比赛事件（选填）</Text>
+          {fields.events.map((event, index) => {
+            const team = event.side === 'HOME' ? workspace.homeTeam : workspace.awayTeam,
+              players = team.players,
+              relatedPlayers = players.filter((p) => p.id !== event.playerId),
+              beneficiary =
+                creditedSide(event) === 'HOME' ? workspace.homeTeam : workspace.awayTeam,
+              isGoal = event.kind === 'GOAL' || event.kind === 'OWN_GOAL',
+              ownGoalPlaceholder = `球员待确认（${team.name}乌龙，选填）`
+            return (
+              <View className="native-report-event" key={event.clientEventId}>
+                <View className="native-report-event-heading">
+                  <Text>
+                    {beneficiary.name} · {labels[event.kind]} {index + 1}
+                  </Text>
+                  {isGoal ? (
                     <Picker
-                      range={[
-                        event.kind === 'OWN_GOAL' ? '球员待确认（选填）' : '选择球员',
-                        ...players.map((p) => `${p.shirtNumber || '—'} · ${p.displayName}`),
-                      ]}
-                      value={Math.max(0, players.findIndex((p) => p.id === event.playerId) + 1)}
+                      range={['进球', '乌龙球']}
+                      value={event.kind === 'OWN_GOAL' ? 1 : 0}
                       disabled={busy || waiting}
                       onChange={(e) => {
-                        const id = players[Number(e.detail.value) - 1]?.id || ''
+                        const own = Number(e.detail.value) === 1,
+                          credit = creditedSide(event)
                         patch(event, {
-                          playerId: id,
-                          relatedPlayerId:
-                            event.relatedPlayerId === id ? '' : event.relatedPlayerId,
+                          kind: own ? 'OWN_GOAL' : 'GOAL',
+                          side: own ? (credit === 'HOME' ? 'AWAY' : 'HOME') : credit,
+                          playerId: '',
+                          relatedPlayerId: '',
                         })
                       }}
                     >
                       <View className="native-select">
-                        <Text>
-                          {players.find((p) => p.id === event.playerId)?.displayName ||
-                            (event.kind === 'OWN_GOAL' ? '球员待确认（选填）' : '选择球员')}
-                        </Text>
+                        <Text>{labels[event.kind]}</Text>
                         <View className="native-select__chevron" />
                       </View>
                     </Picker>
-                    {(event.kind === 'GOAL' || event.kind === 'SUBSTITUTION') && (
+                  ) : (
+                    <View className="native-report-event-actions">
                       <Picker
-                        range={[
-                          event.kind === 'GOAL' ? '助攻（选填）' : '选择换上球员',
-                          ...players.map((p) => p.displayName),
-                        ]}
-                        value={Math.max(
-                          0,
-                          players.findIndex((p) => p.id === event.relatedPlayerId) + 1,
-                        )}
+                        range={[workspace.homeTeam.name, workspace.awayTeam.name]}
+                        value={event.side === 'AWAY' ? 1 : 0}
                         disabled={busy || waiting}
                         onChange={(e) =>
                           patch(event, {
-                            relatedPlayerId: players[Number(e.detail.value) - 1]?.id || '',
+                            side: Number(e.detail.value) === 1 ? 'AWAY' : 'HOME',
+                            playerId: '',
+                            relatedPlayerId: '',
                           })
                         }
                       >
                         <View className="native-select">
-                          <Text>
-                            {players.find((p) => p.id === event.relatedPlayerId)?.displayName ||
-                              (event.kind === 'GOAL' ? '助攻（选填）' : '选择换上球员')}
-                          </Text>
+                          <Text>{team.name}</Text>
                           <View className="native-select__chevron" />
                         </View>
                       </Picker>
-                    )}
+                      <Button
+                        className="native-button native-report-remove"
+                        disabled={busy || waiting}
+                        onClick={() =>
+                          edit({
+                            ...fields,
+                            events: fields.events.filter(
+                              (e) => e.clientEventId !== event.clientEventId,
+                            ),
+                          })
+                        }
+                      >
+                        删除
+                      </Button>
+                    </View>
+                  )}
+                </View>
+                <View className="native-report-event-clock">
+                  <NumericComboInput
+                    id={`report-event-min-${event.clientEventId.replace(/[^a-zA-Z0-9_-]/g, '')}`}
+                    value={event.minute}
+                    maxLength={3}
+                    maxNumber={120}
+                    placeholder="分钟"
+                    disabled={busy || waiting}
+                    onChange={(next) => patch(event, { minute: next })}
+                  />
+                  <Text>+</Text>
+                  <NumericComboInput
+                    id={`report-event-add-${event.clientEventId.replace(/[^a-zA-Z0-9_-]/g, '')}`}
+                    value={event.addedMinute}
+                    maxLength={2}
+                    maxNumber={30}
+                    placeholder="补时"
+                    disabled={busy || waiting}
+                    onChange={(next) => patch(event, { addedMinute: next })}
+                  />
+                </View>
+                <Picker
+                  range={[
+                    event.kind === 'OWN_GOAL'
+                      ? ownGoalPlaceholder
+                      : event.kind === 'SUBSTITUTION'
+                        ? '选择换下球员'
+                        : '选择球员',
+                    ...players.map((p) => `${p.shirtNumber || '—'} · ${p.displayName}`),
+                  ]}
+                  value={Math.max(0, players.findIndex((p) => p.id === event.playerId) + 1)}
+                  disabled={busy || waiting}
+                  onChange={(e) => {
+                    const id = players[Number(e.detail.value) - 1]?.id || ''
+                    patch(event, {
+                      playerId: id,
+                      relatedPlayerId:
+                        event.relatedPlayerId === id ? '' : event.relatedPlayerId,
+                    })
+                  }}
+                >
+                  <View className="native-select">
+                    <Text>
+                      {players.find((p) => p.id === event.playerId)?.displayName ||
+                        (event.kind === 'OWN_GOAL'
+                          ? ownGoalPlaceholder
+                          : event.kind === 'SUBSTITUTION'
+                            ? '选择换下球员'
+                            : '选择球员')}
+                    </Text>
+                    <View className="native-select__chevron" />
                   </View>
-                )
-              })}
-            </View>
-          )}
-        </NativeDialog>
+                </Picker>
+                {(event.kind === 'GOAL' || event.kind === 'SUBSTITUTION') && (
+                  <Picker
+                    range={[
+                      event.kind === 'GOAL' ? '助攻（选填）' : '选择换上球员',
+                      ...relatedPlayers.map(
+                        (p) => `${p.shirtNumber || '—'} · ${p.displayName}`,
+                      ),
+                    ]}
+                    value={Math.max(
+                      0,
+                      relatedPlayers.findIndex((p) => p.id === event.relatedPlayerId) + 1,
+                    )}
+                    disabled={busy || waiting}
+                    onChange={(e) =>
+                      patch(event, {
+                        relatedPlayerId: relatedPlayers[Number(e.detail.value) - 1]?.id || '',
+                      })
+                    }
+                  >
+                    <View className="native-select">
+                      <Text>
+                        {relatedPlayers.find((p) => p.id === event.relatedPlayerId)
+                          ?.displayName ||
+                          (event.kind === 'GOAL' ? '助攻（选填）' : '选择换上球员')}
+                      </Text>
+                      <View className="native-select__chevron" />
+                    </View>
+                  </Picker>
+                )}
+              </View>
+            )
+          })}
+          <View className="native-report-add-row">
+            {(
+              [
+                ['YELLOW_CARD', '+ 黄牌'],
+                ['RED_CARD', '+ 红牌'],
+                ['SUBSTITUTION', '+ 换人'],
+              ] as const
+            ).map(([kind, text]) => (
+              <Button
+                key={kind}
+                className="native-button native-report-add"
+                disabled={busy || waiting || fields.events.length >= 500}
+                onClick={() =>
+                  edit({
+                    ...fields,
+                    events: [
+                      ...fields.events,
+                      {
+                        clientEventId: reportId(),
+                        kind,
+                        side: 'HOME',
+                        minute: '',
+                        addedMinute: '',
+                        playerId: '',
+                        relatedPlayerId: '',
+                      },
+                    ],
+                  })
+                }
+              >
+                {text}
+              </Button>
+            ))}
+          </View>
+        </View>
       )}
-    </>
+      <NativeOfficialSheetSection
+        matchId={matchId}
+        guideMode={isGuide}
+        onApplyAiResult={(ai) => {
+          if (!fields) return
+          edit(applyAiResultToFields(fields, ai, reportId))
+          if (ai.homeStarters.length || ai.awayStarters.length) {
+            setStartersTouched(true)
+            setStarters((prev) => ({
+              HOME: ai.homeStarters.length ? ai.homeStarters.slice(0, 8) : prev.HOME,
+              AWAY: ai.awayStarters.length ? ai.awayStarters.slice(0, 8) : prev.AWAY,
+            }))
+          }
+        }}
+      />
+    </NativeDialog>
   )
 }

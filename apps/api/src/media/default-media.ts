@@ -14,6 +14,16 @@ const files = new Map<string, string>([
   ['team-cover-v1.webp', 'team-cover-v1.webp'],
   ['team-cover-v2.webp', 'team-cover-v2.webp'],
   ['team-crest-v1.webp', 'team-crest-v1.webp'],
+  ['official-notices-v2.webp', 'official-notices-v2.webp'],
+  ['official-matches-v2.webp', 'official-matches-v2.webp'],
+  ['official-community-v2.webp', 'official-community-v2.webp'],
+  ['home-prematch-huddle-v1.webp', 'home-prematch-huddle-v1.webp'],
+  ['home-autumn-pitch-v1.webp', 'home-autumn-pitch-v1.webp'],
+  ['home-campus-action-v1.webp', 'home-campus-action-v1.webp'],
+  ['home-team-huddle-v1.webp', 'home-team-huddle-v1.webp'],
+  ['home-team-celebration-v1.webp', 'home-team-celebration-v1.webp'],
+  ['team-leaf-anim-v1.gif', 'team-leaf-anim-v1.gif'],
+  ['team-leaf-still-v1.gif', 'team-leaf-still-v1.gif'],
 ])
 for (let index = 1; index <= DEFAULT_AVATAR_COUNT; index++) {
   const number = String(index).padStart(2, '0')
@@ -73,7 +83,10 @@ export async function readDefaultMedia(name: string) {
     resolve(__dirname, '../../../default-media'),
   ]) {
     try {
-      return { body: await readFile(resolve(directory, file)), mimeType: 'image/webp' as const }
+      return {
+        body: await readFile(resolve(directory, file)),
+        mimeType: file.endsWith('.gif') ? ('image/gif' as const) : ('image/webp' as const),
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }

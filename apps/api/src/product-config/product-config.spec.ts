@@ -79,6 +79,8 @@ test('registered route mapping covers actual module endpoints and leaves authent
     'auth/me',
     'product/config',
     'me/capabilities',
+    'me/image-transfers/:id',
+    'me/image-transfers/:id/parts/:index',
     'media/avatars/:fileName',
     'public/postsevil',
     'admin/unknown',

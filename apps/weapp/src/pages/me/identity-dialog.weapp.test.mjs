@@ -121,6 +121,7 @@ function identityHarness() {
       },
       '../../features/getting-started/repository.weapp': { gettingStartedEvent: 'self-match' },
       '../../components/native-ui/index.weapp': { NativeDialog: 'Dialog' },
+      '../../components/product-ui': { UserAvatar: 'UserAvatar' },
       '../../features/identity/identity.repository.h5': identity,
       '../../features/product-config/product-config.repository': {
         productConfigRepository: {
@@ -180,6 +181,9 @@ test('personal cover submits managed media for the current user and refreshes th
     react: h.api,
     '@tarojs/taro': { __esModule: true, default: { showToast: async () => ({}) } },
     '../../components/avatar-cropper/image.weapp': { NativeImageCropper: 'Cropper' },
+    '../native-social/image-transfer.weapp': {
+      uploadDataUrlIfNeeded: async (dataUrl) => ({ dataUrl }),
+    },
     '../product/session': {
       readSession: () => session,
       saveSession: (value) => {

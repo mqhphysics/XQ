@@ -40,6 +40,19 @@ test('only explicit default asset names are readable, including every avatar var
   ])
     assert.equal(defaultMediaName(value), null)
   assert.equal(await readDefaultMedia('../schema.prisma'), null)
+  for (const name of [
+    'home-prematch-huddle-v1.webp',
+    'home-autumn-pitch-v1.webp',
+    'home-campus-action-v1.webp',
+    'home-team-huddle-v1.webp',
+    'home-team-celebration-v1.webp',
+  ]) {
+    const image = await readDefaultMedia(defaultMediaName(`/api/media/defaults/${name}`)!)
+    assert(image)
+    const metadata = await sharp(image.body).metadata()
+    assert.equal(metadata.format, 'webp')
+    assert.ok((metadata.width || 0) >= 720)
+  }
   for (const value of Object.values(DEFAULT_COVERS)) {
     const image = await readDefaultMedia(defaultMediaName(value)!)
     assert(image)
@@ -47,6 +60,12 @@ test('only explicit default asset names are readable, including every avatar var
     assert.equal(metadata.format, 'webp')
     assert.equal(metadata.width, 2240)
     assert.equal(metadata.height, 800)
+  }
+  for (const name of ['team-leaf-anim-v1.gif', 'team-leaf-still-v1.gif']) {
+    const image = await readDefaultMedia(defaultMediaName(`/api/media/defaults/${name}`)!)
+    assert(image)
+    assert.equal(image.mimeType, 'image/gif')
+    assert.equal(image.body.subarray(0, 6).toString('ascii'), 'GIF89a')
   }
   for (let index = 1; index <= 16; index++) {
     const name = `user-avatar-${String(index).padStart(2, '0')}-v1.webp`,

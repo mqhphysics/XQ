@@ -179,6 +179,7 @@ page .public-app--section-data .public-footer {
   font-size: 25px;
 }
 .native-leader.native-leader {
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr) 76px 72px;
   align-items: center;
@@ -287,4 +288,77 @@ page .public-app--section-data .public-footer {
   min-height: 92px;
   font-size: 28px;
   white-space: nowrap;
+}
+.native-team-ranking__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.native-team-ranking__head .native-section-title {
+  margin: 0;
+}
+.native-team-ranking__pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.native-team-ranking__pill.native-team-ranking__pill {
+  margin: 0;
+  padding: 8px 16px;
+  min-height: 0;
+  border-radius: 999px;
+  border: 2px solid #dce5d8;
+  background: #f6f8f4;
+  color: #5b6e59;
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.native-team-ranking__pill.is-active {
+  border-color: #294e35;
+  background: #294e35;
+  color: #ffffff;
+}
+.native-team-ranking__pill::after {
+  border: 0;
+}
+.native-team-ranking__head-row.native-leader,
+.native-team-ranking__row.native-leader {
+  grid-template-columns: 56px minmax(0, 1fr) 72px 116px;
+  gap: 10px;
+  padding: 16px 18px 16px 12px;
+}
+.native-team-ranking__team {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.native-team-ranking__team > view {
+  min-width: 0;
+}
+.native-team-ranking__played {
+  text-align: center;
+}
+.native-team-ranking__stat {
+  text-align: right;
+  white-space: nowrap;
+}
+.native-team-ranking__row .native-leader__value {
+  font-size: 32px;
+  line-height: 1.2;
+  text-align: right;
+  white-space: nowrap;
+}
+.native-team-ranking__team .team-crest {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.native-team-ranking__meta {
+  font-size: 24px;
+  color: #85927e;
+  margin-top: 4px;
 }

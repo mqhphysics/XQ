@@ -2,15 +2,15 @@ import { Button, Image, Text, View } from '@tarojs/components'
 import type { BaseEventOrig } from '@tarojs/components/types/common'
 import Taro from '@tarojs/taro'
 import { nativePlayerInitial } from '../../features/product/native-profile.logic.weapp'
-import { useRef, useState } from 'react'
+import { nativeMediaRefreshEvent } from '../../features/product/native-refresh'
+import { useNativePanelVisible } from '../native-navigation/panel-context.weapp'
+import { useEffect, useRef, useState } from 'react'
 import { useNativeBlockedAuthor } from '../../features/native-social/blocking.weapp'
 
 import {
   formatDate,
   formatRelativeTime,
   formatTime,
-  matchStatusLabel,
-  matchStatusTone,
 } from '../../features/product/product.format'
 import type { MatchSummary, PostSummary, TeamSummary } from '../../features/product/product.types'
 import { demoCrestUrl } from '../../features/product/demo-media'
@@ -35,11 +35,17 @@ import { PersonTrigger } from '../person-trigger'
 import { ReactionHeart } from '../reaction-heart'
 import { TeamTrigger } from '../team-trigger'
 import { NativeMatchRow } from '../native-match-row'
+import { resolveMatchStatusBadge } from '../../features/readonly-match/live-status.logic'
 
 import './index.scss'
 import { TbdCrest, TBD_LABEL } from '../tbd-team'
 import { eventOnTeam } from '../../features/product/team-hit'
 import { NativePostMenu } from './post-menu'
+
+function withMediaRetry(url: string | undefined, nonce: number): string | undefined {
+  if (!url || nonce <= 0 || !/^https?:\/\//i.test(url)) return url
+  return `${url}${url.includes('?') ? '&' : '?'}_r=${nonce}`
+}
 
 export function TeamCrest({
   team,
@@ -52,36 +58,60 @@ export function TeamCrest({
   interactive?: boolean
   eager?: boolean
 }) {
-  if (!team) return <TbdCrest size={size} />
-  const label = team.shortName.slice(0, 2)
+  const [failed, setFailed] = useState(false)
+  const [reloadNonce, setReloadNonce] = useState(0)
+  const loadedRef = useRef(false)
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const crestPath = team?.crestUrl?.includes('/api/media/demo/crests/')
     ? demoCrestUrl(team.teamCode)
-    : (team?.crestUrl ?? (team ? demoCrestUrl(team.teamCode) : null))
+    : (team?.crestUrl ?? demoCrestUrl(team?.teamCode ?? '') ?? '/api/media/defaults/team-crest-v1.webp')
+  useEffect(() => {
+    setFailed(false)
+    loadedRef.current = false
+    setReloadNonce(0)
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+  }, [crestPath])
+  useEffect(() => {
+    const reload = () => {
+      if (loadedRef.current) return
+      setFailed(false)
+      setReloadNonce((n) => n + 1)
+    }
+    Taro.eventCenter.on(nativeMediaRefreshEvent, reload)
+    return () => {
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+      Taro.eventCenter.off(nativeMediaRefreshEvent, reload)
+    }
+  }, [])
+  if (!team) return <TbdCrest size={size} />
   const box = crestBox[size]
-  const source = sizedMediaUrl(resolveMediaUrl(crestPath), crestRequest[size])
-  const crest = source ? (
-    <Image
-      aria-label={`${team?.name ?? '球队'}队徽`}
-      className={`team-crest team-crest--${size} ${interactive ? 'team-crest--interactive' : ''}`}
-      mode="aspectFit"
-      src={source}
-      {...webImageProps(box, box, eager)}
-      onClick={(event) => {
-        if (interactive && team && openTeamCrest(event, team.id)) event.stopPropagation()
-      }}
-    />
-  ) : (
-    <Text
-      aria-label={team ? `${team.name}队徽待上传` : '球队待定'}
-      className={`team-crest team-crest--${size} team-crest--fallback`}
-      style={{ backgroundColor: team?.primaryColor ?? '#8a948c' }}
-      onClick={(event) => {
-        if (interactive && team && openTeamCrest(event, team.id)) event.stopPropagation()
-      }}
-    >
-      {label}
-    </Text>
-  )
+  const source = withMediaRetry(sizedMediaUrl(resolveMediaUrl(crestPath), crestRequest[size]), reloadNonce)
+  const crest =
+    source && !failed ? (
+      <Image
+        aria-label={`${team?.name ?? '球队'}队徽`}
+        className={`team-crest team-crest--${size} ${interactive ? 'team-crest--interactive' : ''}`}
+        mode="aspectFit"
+        src={source}
+        onLoad={() => {
+          loadedRef.current = true
+        }}
+        onError={() => {
+          loadedRef.current = false
+          if (reloadNonce === 0) {
+            retryTimerRef.current = setTimeout(() => setReloadNonce(1), 650)
+          } else {
+            setFailed(true)
+          }
+        }}
+        {...webImageProps(box, box, eager)}
+        onClick={(event) => {
+          if (interactive && team && openTeamCrest(event, team.id)) event.stopPropagation()
+        }}
+      />
+    ) : (
+      <TbdCrest size={size} className={interactive ? 'team-crest--interactive' : ''} />
+    )
   return interactive && team ? (
     <TeamTrigger teamId={team.id} name={team.name}>
       {crest}
@@ -139,31 +169,112 @@ export function UserAvatar({
   userId?: string | undefined
 }) {
   const box = avatarBox[size]
-  const source = sizedMediaUrl(resolveMediaUrl(avatarUrl), avatarRequest[size])
+  const rawUrl = resolveMediaUrl(avatarUrl)
+  const sizedUrl = sizedMediaUrl(rawUrl, avatarRequest[size])
+  const panelVisible = useNativePanelVisible()
+  const [stage, setStage] = useState<0 | 1 | 2>(0)
+  const [reloadNonce, setReloadNonce] = useState(0)
+  const [loaded, setLoaded] = useState(false)
+  const [settledUrl, setSettledUrl] = useState<string | undefined>(undefined)
+  const loadedRef = useRef(false)
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    setStage(0)
+    setReloadNonce(0)
+    setLoaded(false)
+    loadedRef.current = false
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+  }, [avatarUrl])
+  useEffect(() => {
+    const reload = () => {
+      if (loadedRef.current) return
+      setStage(0)
+      setLoaded(false)
+      setReloadNonce((n) => n + 1)
+    }
+    Taro.eventCenter.on(nativeMediaRefreshEvent, reload)
+    return () => {
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+      Taro.eventCenter.off(nativeMediaRefreshEvent, reload)
+    }
+  }, [])
+  useEffect(() => {
+    if (panelVisible && !loadedRef.current && stage > 0) {
+      setStage(0)
+      setReloadNonce((n) => n + 1)
+    }
+  }, [panelVisible, stage])
+  const activeUrl =
+    stage === 0 ? withMediaRetry(sizedUrl, reloadNonce) : stage === 1 ? withMediaRetry(rawUrl, reloadNonce) : undefined
+  const handleError = () => {
+    loadedRef.current = false
+    setLoaded(false)
+    if (stage === 0 && rawUrl && rawUrl !== sizedUrl) {
+      setStage(1)
+      setReloadNonce(0)
+      return
+    }
+    if (reloadNonce === 0 && (rawUrl || sizedUrl)) {
+      retryTimerRef.current = setTimeout(() => setReloadNonce(1), 650)
+      return
+    }
+    setStage(2)
+  }
   const avatar =
     Taro.getEnv() === Taro.ENV_TYPE.WEAPP ? (
       <View
         className={`user-avatar user-avatar--${size} native-user-avatar`}
-        style={{ backgroundColor: source ? '#d7e0d8' : (color ?? avatarColor(name)) }}
+        style={{ backgroundColor: activeUrl || settledUrl ? '#d7e0d8' : (color ?? avatarColor(name)) }}
         aria-label={`${name}的头像`}
       >
-        {source ? (
+        {settledUrl && settledUrl !== activeUrl && !loaded && (
           <Image
             className="native-user-avatar__image"
-            src={source}
+            src={settledUrl}
             mode="aspectFill"
-            style={{ display: 'block', width: '100%', height: '100%', flex: 'none' }}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              display: 'block',
+              width: '100%',
+              height: '100%',
+              flex: 'none',
+            }}
+          />
+        )}
+        {activeUrl ? (
+          <Image
+            className="native-user-avatar__image"
+            src={activeUrl}
+            mode="aspectFill"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              display: 'block',
+              width: '100%',
+              height: '100%',
+              flex: 'none',
+            }}
+            onLoad={() => {
+              loadedRef.current = true
+              setLoaded(true)
+              setSettledUrl(activeUrl)
+            }}
+            onError={handleError}
           />
         ) : (
           <Text className="native-user-avatar__initial">{nativePlayerInitial(name)}</Text>
         )}
       </View>
-    ) : source ? (
+    ) : activeUrl ? (
       <Image
         aria-label={`${name}的头像`}
         className={`user-avatar user-avatar--${size}`}
         mode="scaleToFill"
-        src={source}
+        src={activeUrl}
+        onError={handleError}
         {...webImageProps(box, box)}
       />
     ) : (
@@ -187,11 +298,26 @@ export function UserAvatar({
   )
 }
 
-export function MatchStatus({ status }: { status: MatchSummary['status'] }) {
+export function MatchStatus({
+  status,
+  livePhase,
+}: {
+  status: MatchSummary['status']
+  livePhase?: MatchSummary['livePhase'] | string | null
+}) {
+  const badge = resolveMatchStatusBadge({ status, livePhase })
+  const toneClass =
+    badge.tone === 'live'
+      ? 'live'
+      : badge.tone === 'finished'
+        ? 'finished'
+        : badge.tone === 'halftime' || badge.tone === 'postponed' || badge.tone === 'cancelled'
+          ? 'warning'
+          : 'upcoming'
   return (
-    <Text className={`match-status match-status--${matchStatusTone(status)}`}>
-      {status === 'LIVE' && <Text className="match-status__dot" />}
-      {matchStatusLabel(status)}
+    <Text className={`match-status match-status--${toneClass}`}>
+      {badge.blinking && <Text className="match-status__dot" />}
+      {badge.label}
     </Text>
   )
 }
@@ -214,7 +340,7 @@ export function MatchCard({ match, onClick }: { match: MatchSummary; onClick?: (
         <Text className="product-match-card__meta">
           {match.title} · {formatDate(match.scheduledStartAt)} {formatTime(match.scheduledStartAt)}
         </Text>
-        <MatchStatus status={match.status} />
+        <MatchStatus status={match.status} livePhase={match.livePhase} />
       </View>
       <View className="product-match-card__team">
         <TeamCrest team={match.homeTeam} size="small" />

@@ -90,7 +90,7 @@ test(
       const input = {
         seasonId: season.id,
         code: 'TECH_CUP_TEST',
-        cupName: '技科杯',
+        cupName: '计科杯',
         gender: 'UNSPECIFIED',
         reason: '虚构杯赛验收',
       }
@@ -111,7 +111,7 @@ test(
       await command(feature, 0, { reason: '赛事切换验收' }).expect(201)
       const selected = (await home().expect(200)).body.tournament
       assert.equal(selected.id, draft.id)
-      assert.equal(selected.cupName, '技科杯')
+      assert.equal(selected.cupName, '计科杯')
       assert.equal(selected.seasonName, '2027')
       assert.equal((await home(prior.id).expect(200)).body.tournament.id, prior.id)
     } finally {

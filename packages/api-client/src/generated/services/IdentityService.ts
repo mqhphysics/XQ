@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ConfirmIdentityDto } from '../models/ConfirmIdentityDto';
+import type { HandoverIdentityApplicationDto } from '../models/HandoverIdentityApplicationDto';
 import type { IdentityApplicationDto } from '../models/IdentityApplicationDto';
 import type { IdentityRecordDto } from '../models/IdentityRecordDto';
 import type { IdentityReviewDto } from '../models/IdentityReviewDto';
@@ -35,6 +36,31 @@ export class IdentityService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/me/identity/applications',
+            headers: {
+                'Idempotency-Key': idempotencyKey,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * @param id
+     * @param idempotencyKey
+     * @param requestBody
+     * @returns any
+     * @throws ApiError
+     */
+    public static identityControllerHandover(
+        id: string,
+        idempotencyKey: string,
+        requestBody: HandoverIdentityApplicationDto,
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/me/identity/applications/{id}/handover',
+            path: {
+                'id': id,
+            },
             headers: {
                 'Idempotency-Key': idempotencyKey,
             },

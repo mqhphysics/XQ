@@ -8,6 +8,8 @@ export function AvatarCropper({
   onCancel,
   onConfirm,
 }: {
+  currentImageUrl?: string | null | undefined
+  currentLabel?: string | undefined
   onCancel: () => void
   onConfirm: (dataUrl: string) => Promise<void>
 }) {

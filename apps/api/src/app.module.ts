@@ -19,6 +19,7 @@ import { AiModerationModule } from './ai-moderation/ai-moderation.module'
 import { TechnicalStatisticsModule } from './technical-statistics/technical-statistics.module'
 import { GettingStartedModule } from './getting-started/getting-started.module'
 import { RefereeProfileModule } from './referee-profile/referee-profile.module'
+import { McpModule } from './mcp/mcp.module'
 
 @Module({
   controllers: [AppController],
@@ -40,6 +41,7 @@ import { RefereeProfileModule } from './referee-profile/referee-profile.module'
     TechnicalStatisticsModule,
     GettingStartedModule,
     RefereeProfileModule,
+    McpModule,
   ],
   providers: [AppService],
 })

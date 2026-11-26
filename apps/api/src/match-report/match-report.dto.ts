@@ -68,6 +68,28 @@ export class ReportEventDto {
   relatedPlayerId!: string
 }
 
+export class ReportPenaltyKickDto {
+  @ApiProperty({ minimum: 1, maximum: 30 })
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  round!: number
+
+  @ApiProperty({ enum: ['HOME', 'AWAY'] })
+  @IsIn(['HOME', 'AWAY'])
+  side!: 'HOME' | 'AWAY'
+
+  @ApiProperty({ enum: ['SCORED', 'MISSED'] })
+  @IsIn(['SCORED', 'MISSED'])
+  outcome!: 'SCORED' | 'MISSED'
+
+  @ApiProperty({ type: String, description: '主罚球员 UUID；未填写传空字符串' })
+  @IsString()
+  @ValidateIf((_object, value) => value !== '')
+  @IsUUID()
+  playerId!: string
+}
+
 export class ReportFieldsDto {
   @ApiProperty({ type: String, description: '普通比赛比分，点球大战单独填写' })
   @IsString()
@@ -85,6 +107,19 @@ export class ReportFieldsDto {
   @IsString()
   @Matches(/^$|^\d{1,2}$/)
   awayPenaltyScore!: string
+  @ApiPropertyOptional({ type: Number, minimum: 1, maximum: 30, description: '点球大战总轮次（默认 5）' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  penaltyRounds?: number
+  @ApiPropertyOptional({ type: [ReportPenaltyKickDto], description: '点球大战逐轮结果与主罚球员明细' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(60)
+  @ValidateNested({ each: true })
+  @Type(() => ReportPenaltyKickDto)
+  penaltyKicks?: ReportPenaltyKickDto[]
   @ApiProperty({ enum: ['FINISHED', 'HOME_FORFEIT', 'AWAY_FORFEIT', 'ABANDONED'] })
   @IsIn(['FINISHED', 'HOME_FORFEIT', 'AWAY_FORFEIT', 'ABANDONED'])
   outcome!: 'FINISHED' | 'HOME_FORFEIT' | 'AWAY_FORFEIT' | 'ABANDONED'

@@ -9,6 +9,7 @@ export type DirectConversationSummaryDto = {
     counterpart: NotificationActorDto;
     canSend: boolean;
     blocked: boolean;
+    sendDisabledReason?: string | null;
     lastMessageAt: string | null;
     latestMessage: DirectMessagePreviewDto | null;
     unreadCount: number;

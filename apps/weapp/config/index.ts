@@ -29,6 +29,9 @@ const appVersion = (
   }
 ).version
 
+const isWeappProd =
+  buildEnvironment?.TARO_ENV === 'weapp' && buildEnvironment?.NODE_ENV === 'production'
+
 const config: UserConfigExport = {
   projectName: 'xiaoqiu',
   date: '2026-06-10',
@@ -53,18 +56,24 @@ const config: UserConfigExport = {
     TARO_APP_VERSION: JSON.stringify(appVersion ?? ''),
     TARO_APP_UGC: JSON.stringify(buildEnvironment?.XIAOQIU_WEAPP_UGC === '1' ? '1' : '0'),
     TARO_APP_API_BASE_URL: JSON.stringify(
-      buildEnvironment?.TARO_APP_API_BASE_URL ?? 'http://127.0.0.1:3001',
+      buildEnvironment?.TARO_APP_API_BASE_URL ??
+        (isWeappProd
+          ? 'https://express-5g68-334157-12-1515521260.sh.run.tcloudbase.com/api'
+          : 'http://127.0.0.1:3001'),
     ),
     TARO_APP_ORGANIZATION_ID: JSON.stringify(buildEnvironment?.TARO_APP_ORGANIZATION_ID ?? ''),
     TARO_APP_LOCAL_SHORT_PASSWORDS: JSON.stringify(
       buildEnvironment?.TARO_APP_LOCAL_SHORT_PASSWORDS ?? '0',
     ),
-    TARO_APP_API_PROXY_ENV: JSON.stringify(buildEnvironment?.TARO_APP_API_PROXY_ENV ?? ''),
+    TARO_APP_API_PROXY_ENV: JSON.stringify(
+      buildEnvironment?.TARO_APP_API_PROXY_ENV ?? (isWeappProd ? 'prod-d7g7tlsy7cddabd11' : ''),
+    ),
     TARO_APP_API_PROXY_SERVICE: JSON.stringify(
       buildEnvironment?.TARO_APP_API_PROXY_SERVICE ?? 'express-5g68',
     ),
     TARO_APP_API_PROXY_MEDIA_ORIGIN: JSON.stringify(
-      buildEnvironment?.TARO_APP_API_PROXY_MEDIA_ORIGIN ?? '',
+      buildEnvironment?.TARO_APP_API_PROXY_MEDIA_ORIGIN ??
+        (isWeappProd ? 'https://express-5g68-334157-12-1515521260.sh.run.tcloudbase.com' : ''),
     ),
   },
   defineConstants: {},
@@ -78,6 +87,10 @@ const config: UserConfigExport = {
             {
               from: 'src/components/native-ui/fps-meter.wxs',
               to: `${buildEnvironment.XIAOQIU_WEAPP_OUTPUT ?? 'dist-weapp'}/fps-meter.wxs`,
+            },
+            {
+              from: 'src/components/avatar-cropper/crop-gesture.wxs',
+              to: `${buildEnvironment.XIAOQIU_WEAPP_OUTPUT ?? 'dist-weapp'}/crop-gesture.wxs`,
             },
           ]
         : [
@@ -98,6 +111,9 @@ const config: UserConfigExport = {
     enable: false,
   },
   mini: {
+    optimizeMainPackage: {
+      enable: true,
+    },
     postcss: {
       pxtransform: {
         enable: true,

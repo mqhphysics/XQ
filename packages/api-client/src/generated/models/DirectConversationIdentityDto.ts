@@ -8,4 +8,5 @@ export type DirectConversationIdentityDto = {
     counterpart: NotificationActorDto;
     canSend: boolean;
     blocked: boolean;
+    sendDisabledReason?: string | null;
 };

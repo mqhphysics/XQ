@@ -4,18 +4,34 @@ type Fixture = { id: string; matchCode: string; title: string; stageId: string |
 
 /** Older published schedules identify their sources in the official fixture titles and codes. */
 export function finalSlots(fixtures: Fixture[]): ProgressionRules | null {
-  const title = (fixture: Fixture) => fixture.title.replace(/\s/g, '').replace(':', '：')
+  const normalize = (value: string) =>
+    value
+      .replace(/\s/g, '')
+      .replace(':', '：')
+      .replace(/^(?:男足|女足)/, '')
+  const matchesFinal = (raw: string) => {
+    const text = normalize(raw)
+    return (
+      /^(?:决赛|冠军赛)$/.test(text) ||
+      /^(?:决赛|冠军赛)：半决赛1(?:胜队|胜者)vs半决赛2(?:胜队|胜者)$/i.test(text)
+    )
+  }
+  const matchesThird = (raw: string) => {
+    const text = normalize(raw)
+    return (
+      /^(?:三四名赛|季军赛)$/.test(text) ||
+      /^(?:三四名赛|季军赛)：半决赛1(?:负队|负者)vs半决赛2(?:负队|负者)$/i.test(text)
+    )
+  }
   const final = fixtures.find(
-    (match) =>
-      /-FINAL$/i.test(match.matchCode) && title(match) === '决赛：半决赛1胜队vs半决赛2胜队',
+    (match) => /-FINAL$/i.test(match.matchCode) && matchesFinal(match.title),
   )
   if (!final?.stageId) return null
   const prefix = final.matchCode.slice(0, -'FINAL'.length)
   const first = fixtures.find((match) => match.matchCode === `${prefix}SF-01`)
   const second = fixtures.find((match) => match.matchCode === `${prefix}SF-02`)
   const third = fixtures.find(
-    (match) =>
-      match.matchCode === `${prefix}THIRD` && title(match) === '三四名赛：半决赛1负队vs半决赛2负队',
+    (match) => match.matchCode === `${prefix}THIRD` && matchesThird(match.title),
   )
   if (!first?.stageId || first.stageId !== second?.stageId || third?.stageId !== final.stageId)
     return null

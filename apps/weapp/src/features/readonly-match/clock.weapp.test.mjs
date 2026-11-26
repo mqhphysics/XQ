@@ -66,21 +66,39 @@ function harness(onChanged, snapshot = {}) {
       useCallback: (callback) => callback,
       useContext: () => true,
     },
-    '@tarojs/components': { Button: 'Button', Text: 'Text', View: 'View' },
+    '@tarojs/components': {
+      Button: 'Button',
+      Input: 'Input',
+      Picker: 'Picker',
+      Text: 'Text',
+      View: 'View',
+    },
     '@tarojs/taro': {
-      default: { eventCenter: { trigger() {} } },
+      default: {
+        eventCenter: { on() {}, off() {}, trigger() {} },
+        setClipboardData: async () => {},
+        showToast: async () => {},
+        showModal: async () => ({ confirm: true }),
+      },
       useDidHide() {},
       useDidShow() {},
     },
+    '../../components/native-ui/index.weapp': { NativeDialog: 'NativeDialog' },
     '../native-navigation/detail-context.weapp': { NativeDetailActiveContext: {} },
     '../../components/native-navigation/panel-context.weapp': { useNativePanelVisible: () => true },
     '../product/session': { readSession: () => ({ accessToken: 'token' }) },
     '../product/league-time': { leagueTime: () => '12:20', leagueDate: (value) => new Date(value) },
+    './live-status.logic': moduleAt('./live-status.logic.ts', {}),
     './clock.logic.weapp': moduleAt('./clock.logic.weapp.ts', {}),
     './clock.repository.weapp': {
       matchClockRepository: {
         start(matchId, id) {
           return new Promise((resolve, reject) => requests.push({ matchId, id, resolve, reject }))
+        },
+        updateLiveState(matchId, data) {
+          return new Promise((resolve, reject) =>
+            requests.push({ kind: 'live-state', matchId, data, resolve, reject }),
+          )
         },
       },
     },
@@ -91,9 +109,11 @@ function harness(onChanged, snapshot = {}) {
       : Array.isArray(node)
         ? node.flatMap(nodes)
         : [node, ...nodes(node.props?.children)]
-  const render = (allowStart = true) => {
+  const render = (allowStart = true, allowLiveControls = false) => {
     cursor = 0
-    return nodes(NativeMatchClock({ matchId: 'match', initial, allowStart, onChanged }))
+    return nodes(
+      NativeMatchClock({ matchId: 'match', initial, allowStart, allowLiveControls, onChanged }),
+    )
   }
   const button = () =>
     render().find((node) => node.props?.className === 'native-match-clock__start')
@@ -166,4 +186,89 @@ test('the parent receives acknowledged snapshots, not an extra callback on each 
   h.render()
   h.render()
   assert.equal(changes.length, 1)
+})
+
+test('authorized live controls open unified modal for phases, startedAt, resetToScheduled and stream link without breaking public rendering', async () => {
+  const h = harness(undefined, {
+    startedAt: '2026-11-07T04:15:00Z',
+    phase: 'PENALTY_SHOOTOUT',
+    livePhase: 'PENALTY_SHOOTOUT',
+    liveStreamUrl: 'https://live.example.com/match',
+    canStart: false,
+    canManageLive: true,
+    canEditStream: true,
+  })
+  const publicNodes = h.render(false, false)
+  assert.equal(
+    publicNodes.some((n) => n.type === 'NativeDialog'),
+    false,
+  )
+  assert.equal(
+    publicNodes.some((n) => n.props?.className === 'native-match-clock__stream-link'),
+    true,
+  )
+  assert.deepEqual(
+    publicNodes.filter((n) => n.type === 'Text').map((n) => n.props.children),
+    ['直播中 · 点球大战'],
+  )
+
+  let controlNodes = h.render(false, true)
+  const manageBtn = controlNodes.find((n) => n.props?.className === 'native-match-clock__start')
+  assert.ok(manageBtn)
+  manageBtn.props.onClick()
+  controlNodes = h.render(false, true)
+
+  const halfTimeBtn = controlNodes.find(
+    (n) =>
+      n.type === 'Button' &&
+      n.props?.className?.includes('native-match-clock__phase-btn') &&
+      n.props?.children?.props?.children === '中场休息',
+  )
+  assert.ok(halfTimeBtn)
+  halfTimeBtn.props.onClick()
+  assert.equal(h.requests.length, 1)
+  assert.equal(h.requests[0].kind, 'live-state')
+  assert.equal(h.requests[0].data.phase, 'HALF_TIME')
+  assert.match(
+    h.requests[0].data.clientActionId,
+    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
+  )
+  h.requests[0].resolve({
+    ...h.initial,
+    startedAt: '2026-11-07T04:15:00Z',
+    phase: 'HALF_TIME',
+    livePhase: 'HALF_TIME',
+    liveStreamUrl: 'https://live.example.com/match',
+    canStart: false,
+    canManageLive: true,
+    canEditStream: true,
+  })
+  await setImmediate()
+
+  controlNodes = h.render(false, true)
+  const timeBtn = controlNodes.find((n) => n.type === 'Button' && n.props?.children === '更新时间')
+  assert.ok(timeBtn)
+  timeBtn.props.onClick()
+  assert.equal(h.requests.length, 2)
+  assert.ok(h.requests[1].data.startedAt)
+  h.requests[1].resolve({
+    ...h.initial,
+    startedAt: h.requests[1].data.startedAt,
+    phase: 'HALF_TIME',
+    livePhase: 'HALF_TIME',
+    canStart: false,
+    canManageLive: true,
+    canEditStream: true,
+  })
+  await setImmediate()
+
+  controlNodes = h.render(false, true)
+  const resetBtn = controlNodes.find(
+    (n) => n.type === 'Button' && n.props?.className === 'native-match-clock__reset-btn',
+  )
+  assert.ok(resetBtn)
+  resetBtn.props.onClick()
+  await setImmediate()
+  assert.equal(h.requests.length, 3)
+  assert.equal(h.requests[2].data.resetToScheduled, true)
 })

@@ -126,7 +126,7 @@ test('row board: seven players on top, full/精简 rows, recent strip, persisted
   const players = (tree) =>
     nodes(tree).filter((node) => String(node.props?.id || '').startsWith('record-player-'))
   let tree = render()
-  assert.equal(keys(tree).length, 14)
+  assert.equal(keys(tree).length, 17)
   assert.deepEqual(
     players(tree).map((node) => node.props.id),
     ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'].map((id) => 'record-player-' + id),
@@ -144,36 +144,24 @@ test('row board: seven players on top, full/精简 rows, recent strip, persisted
     nodes(tree).filter((node) => node.props?.className === 'native-record-team is-player').length,
     1,
   )
-  keys(tree).at(-2).props.onClick()
+  keys(tree).at(-5).props.onClick()
   assert.equal(writes[0].playerId, 'a1')
   assert.equal(writes[0].metric, 'PASS')
   tree = render()
   const recent = nodes(tree).find((node) => node.props?.className === 'native-record-recent')
-  assert.match(JSON.stringify(recent.props.children), /1 a球员1 · 传球✓/)
-  // Corners always count for the selected team, even with an individual player selected.
-  nodes(tree)
-    .find((node) => node.props?.className === 'native-record-corner')
-    .props.onClick()
+  assert.match(JSON.stringify(recent.props.children), /1·传球✓/)
+  // Corners sit on the bottom aerial row and always count for the selected team.
+  keys(tree).at(-1).props.onClick()
   assert.equal(writes.at(-1).metric, 'CORNER')
   assert.equal(writes.at(-1).playerId, null)
   assert.equal(writes.at(-1).teamId, 'a')
   tree = render()
-  assert.match(
-    JSON.stringify(
-      nodes(tree).find((node) => node.props?.className === 'native-record-corner').props.children,
-    ),
-    /全队.*1/,
-  )
+  assert.match(JSON.stringify(keys(tree).at(-1).props.children), /获得角球.*1/)
   nodes(tree)
     .find((node) => node.props?.className === 'native-record-undo')
     .props.onClick()
   tree = render()
-  assert.match(
-    JSON.stringify(
-      nodes(tree).find((node) => node.props?.className === 'native-record-corner').props.children,
-    ),
-    /全队.*0/,
-  )
+  assert.match(JSON.stringify(keys(tree).at(-1).props.children), /获得角球.*0/)
   // 精简 keeps only 犯规/机会/射门, grows the rows and is remembered locally.
   nodes(tree)
     .find(

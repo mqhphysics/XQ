@@ -8,15 +8,29 @@ import type { MatchCheckin } from '../product/product.types'
 import './checkin-preview.weapp.scss'
 
 /** The approved design, now backed by server attendance rather than a preview counter. */
-export function NativeMatchCheckin({ matchId }: { matchId: string }) {
-  const [value, setValue] = useState<MatchCheckin | null>(null)
-  const [loading, setLoading] = useState(true)
+export function NativeMatchCheckin({
+  matchId,
+  guideMode = false,
+}: {
+  matchId: string
+  guideMode?: boolean
+}) {
+  const [value, setValue] = useState<MatchCheckin | null>(() =>
+    guideMode ? { matchId, count: 0, checkedIn: false, checkedInAt: null } : null,
+  )
+  const [loading, setLoading] = useState(!guideMode)
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const alive = useRef(true),
     lock = useRef(false),
     sequence = useRef(0)
   const load = useCallback(async () => {
+    if (guideMode) {
+      setValue({ matchId, count: 0, checkedIn: false, checkedInAt: null })
+      setLoading(false)
+      setError('')
+      return
+    }
     if (lock.current) return
     const ticket = ++sequence.current
     setLoading(true)
@@ -33,19 +47,35 @@ export function NativeMatchCheckin({ matchId }: { matchId: string }) {
     } finally {
       if (alive.current && ticket === sequence.current) setLoading(false)
     }
-  }, [matchId])
+  }, [matchId, guideMode])
   useNativeRefreshTask(load)
   useEffect(() => {
     alive.current = true
+    if (guideMode) {
+      setValue({ matchId, count: 0, checkedIn: false, checkedInAt: null })
+      setLoading(false)
+      return () => {
+        alive.current = false
+      }
+    }
     setValue(null)
     void load()
     return () => {
       alive.current = false
       sequence.current++
     }
-  }, [load])
+  }, [load, guideMode, matchId])
   const checkIn = async () => {
     if (lock.current || value?.checkedIn) return
+    if (guideMode) {
+      setValue({
+        matchId,
+        count: (value?.count ?? 0) + 1,
+        checkedIn: true,
+        checkedInAt: new Date().toISOString(),
+      })
+      return
+    }
     if (!readSession()) {
       void requestNativeLogin('登录后可以打卡')
       return

@@ -26,6 +26,7 @@ import { refreshInbox, useInbox } from '../../features/messages/inbox.weapp'
 import { MessageIcon } from '../../features/messages/icons.weapp'
 import { openMessageTarget } from '../../features/messages/navigation.weapp'
 import type { MessageThread } from '../../features/messages/types'
+import { identityActionId, identityRepository } from '../../features/identity/identity.repository.h5'
 import './index.weapp.scss'
 
 export interface NativeMessagesParams {
@@ -138,6 +139,8 @@ function MessageConversation({
   const [thread, setThread] = useState<MessageThread | null>(null)
   const [recipient, setRecipient] = useState<MessageUser | null>(() => nativeMessageTarget(userId))
   const [canSend, setCanSend] = useState(false),
+    [blocked, setBlocked] = useState(false),
+    [sendDisabledReason, setSendDisabledReason] = useState<string | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
     [sending, setSending] = useState(false)
@@ -175,24 +178,64 @@ function MessageConversation({
           if (ticket !== sequence.current || token !== readSession()?.accessToken) return
           setThread(result)
           setRecipient(result.conversation.counterpart)
+          setBlocked(Boolean(result.conversation.blocked))
+          setSendDisabledReason(result.conversation.sendDisabledReason ?? null)
           setCanSend(result.conversation.canSend !== false && !result.conversation.blocked)
           void refreshInbox(true)
         } else {
           const list = await productRepository.getConversations()
           if (ticket !== sequence.current || token !== readSession()?.accessToken) return
-          setCanSend(list.canSend === true)
+          const sessionUser = readSession()?.user
+          const viewerAdmin = Boolean(
+            sessionUser?.roles?.some(
+              (item) => item.role === 'PLATFORM_ADMIN' || item.role === 'ORGANIZATION_ADMIN',
+            ),
+          )
           const existing = list.items.find((item) => item.counterpart.id === userId)
+          const officialAccount = list.officialAccounts?.find((item) => item.id === userId)
           if (existing) {
             setConversation(existing.id)
             setRecipient(existing.counterpart)
-          } else if (!nativeMessageTarget(userId)) {
-            const person = await productRepository.getPerson(userId)
-            if (ticket !== sequence.current || token !== readSession()?.accessToken) return
+            setBlocked(Boolean(existing.blocked))
+            setSendDisabledReason(existing.sendDisabledReason ?? null)
+            setCanSend(existing.canSend !== false && !existing.blocked)
+          } else if (officialAccount) {
+            if (officialAccount.existingConversationId) {
+              setConversation(officialAccount.existingConversationId)
+            }
             setRecipient({
-              id: person.id,
-              displayName: person.displayName,
-              avatarUrl: person.avatarUrl,
+              id: officialAccount.id,
+              displayName: officialAccount.displayName,
+              avatarUrl: officialAccount.avatarUrl,
+              official: true,
+              bio: officialAccount.bio,
             })
+            setBlocked(false)
+            setSendDisabledReason(null)
+            setCanSend(list.canSend !== false)
+          } else {
+            const cachedTarget = nativeMessageTarget(userId)
+            let peerOfficial = Boolean(cachedTarget?.official)
+            if (!cachedTarget) {
+              const person = await productRepository.getPerson(userId)
+              if (ticket !== sequence.current || token !== readSession()?.accessToken) return
+              peerOfficial = Boolean(person.official)
+              setRecipient({
+                id: person.id,
+                displayName: person.displayName,
+                avatarUrl: person.avatarUrl,
+                official: peerOfficial,
+                bio: person.bio,
+              })
+            }
+            const allowed =
+              list.canSend !== false &&
+              (peerOfficial ||
+                viewerAdmin ||
+                (nativeWriteEnabled('privateMessages') && !list.officialOnly))
+            setBlocked(false)
+            setCanSend(allowed)
+            setSendDisabledReason(allowed ? null : '功能暂不开放')
           }
         }
         setError('')
@@ -234,14 +277,25 @@ function MessageConversation({
     if (pending.current.signature !== signature)
       pending.current = { body: text, signature, id: createClientActionId('native-message') }
     saveNativeDraft(scope, pending.current)
+    const viewer = readSession()?.user
+    const viewerIsAdmin = Boolean(
+      viewer?.roles?.some(
+        (item) => item.role === 'PLATFORM_ADMIN' || item.role === 'ORGANIZATION_ADMIN',
+      ),
+    )
+    const isOfficialPeer = Boolean(recipient.official)
     try {
-      const result = await nativeSocialApi.sendMessage(recipient.id, text, pending.current.id)
+      const result = await nativeSocialApi.sendMessage(recipient.id, text, pending.current.id, {
+        allowOfficialBypass: isOfficialPeer || viewerIsAdmin,
+      })
       if (token !== readSession()?.accessToken) return
       setConversation(result.conversationId)
       const history = await messageRepository.readConversation(result.conversationId)
       if (token !== readSession()?.accessToken) return
       setThread(history)
       setRecipient(history.conversation.counterpart)
+      setBlocked(Boolean(history.conversation.blocked))
+      setSendDisabledReason(history.conversation.sendDisabledReason ?? null)
       setCanSend(history.conversation.canSend !== false && !history.conversation.blocked)
       pending.current = { body: '', signature: '', id: '' }
       discard()
@@ -256,7 +310,48 @@ function MessageConversation({
       setSending(false)
     }
   }
-  const allowSend = nativeWriteEnabled('privateMessages') && canSend && Boolean(recipient)
+  const [handoverBusyId, setHandoverBusyId] = useState('')
+  const respondHandover = async (
+    handover: NonNullable<MessageThread['items'][number]['handover']>,
+    decision: 'ACCEPT' | 'DECLINE',
+  ) => {
+    if (handoverBusyId) return
+    setHandoverBusyId(handover.applicationId)
+    setError('')
+    try {
+      await identityRepository.handover(
+        handover.applicationId,
+        { decision, expectedVersion: handover.expectedVersion },
+        identityActionId(),
+      )
+      await load()
+      void refreshInbox(true)
+      void Taro.showToast({
+        title: decision === 'ACCEPT' ? '已确认转交' : '已保留当前任职',
+        icon: 'none',
+      })
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '交接处理失败，请重试')
+    } finally {
+      setHandoverBusyId('')
+    }
+  }
+  const viewerUser = readSession()?.user
+  const viewerIsAdmin = Boolean(
+    viewerUser?.roles?.some(
+      (item) => item.role === 'PLATFORM_ADMIN' || item.role === 'ORGANIZATION_ADMIN',
+    ),
+  )
+  const isOfficialPeer = Boolean(recipient?.official)
+  const allowSend =
+    Boolean(recipient) &&
+    !blocked &&
+    canSend &&
+    (isOfficialPeer || viewerIsAdmin || nativeWriteEnabled('privateMessages'))
+  const showLockedComposer = Boolean(recipient) && !blocked && !loading && !allowSend
+  const notifyLocked = () => {
+    void Taro.showToast({ title: sendDisabledReason || '功能暂不开放', icon: 'none' })
+  }
   return (
     <NativeSocialPage
       title={recipient?.displayName || '私信'}
@@ -272,6 +367,15 @@ function MessageConversation({
             busy={sending}
             placeholder="写私信…"
           />
+        ) : showLockedComposer ? (
+          <View className="native-mail-locked-composer" onClick={notifyLocked}>
+            <View className="native-mail-locked-composer__input">
+              <Text>写私信…</Text>
+            </View>
+            <Button className="native-mail-locked-composer__send" onClick={notifyLocked}>
+              <Text>发送</Text>
+            </Button>
+          </View>
         ) : undefined
       }
     >
@@ -313,7 +417,7 @@ function MessageConversation({
           {thread?.items.map((message) => (
             <View
               key={message.id}
-              className={`native-mail-bubble${message.isMine ? ' is-mine' : ''}${message.kind === 'ADMIN_NOTICE' ? ' native-mail-bubble--official' : ''}`}
+              className={`native-mail-bubble${message.isMine ? ' is-mine' : ''}${message.kind === 'ADMIN_NOTICE' || message.kind === 'ROLE_HANDOVER' ? ' native-mail-bubble--official' : ''}`}
             >
               <Text className="native-mail-time">{formatRelativeTime(message.createdAt)}</Text>
               {message.kind === 'ADMIN_NOTICE' && message.notice ? (
@@ -338,6 +442,54 @@ function MessageConversation({
                     </Button>
                   )}
                 </View>
+              ) : message.kind === 'ROLE_HANDOVER' && message.handover ? (
+                <View className="native-handover-card">
+                  <View className="native-handover-card__applicant">
+                    <UserAvatar
+                      name={message.handover.applicantName}
+                      avatarUrl={message.handover.applicantAvatarUrl}
+                      size="small"
+                    />
+                    <View className="native-handover-card__meta">
+                      <Text className="native-handover-card__name">
+                        {message.handover.applicantName}
+                      </Text>
+                      <Text className="native-handover-card__role">
+                        申请{message.handover.roleKind === 'TEAM_CAPTAIN' ? '队长' : '教练'} ·{' '}
+                        {message.handover.teamName}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text className="native-handover-card__body" selectable>
+                    {message.body}
+                  </Text>
+                  {message.handover.status === 'PENDING' && !message.isMine ? (
+                    <View className="native-handover-card__actions">
+                      <Button
+                        className="native-handover-card__btn is-primary"
+                        disabled={handoverBusyId === message.handover.applicationId}
+                        onClick={() => void respondHandover(message.handover!, 'ACCEPT')}
+                      >
+                        {handoverBusyId === message.handover.applicationId ? '处理中…' : '确认转交'}
+                      </Button>
+                      <Button
+                        className="native-handover-card__btn is-secondary"
+                        disabled={handoverBusyId === message.handover.applicationId}
+                        onClick={() => void respondHandover(message.handover!, 'DECLINE')}
+                      >
+                        暂不转交
+                      </Button>
+                    </View>
+                  ) : (
+                    <Text className="native-handover-card__status">
+                      {message.handover.status === 'ACCEPTED'
+                        ? '已确认转交，对方已接任'
+                        : message.handover.status === 'DECLINED'
+                          ? '已保留原任职，申请转管理员核实'
+                          : '等待原负责人确认'}
+                    </Text>
+                  )}
+                </View>
               ) : (
                 <View>
                   <Text selectable>{message.body}</Text>
@@ -359,7 +511,7 @@ function MessageConversation({
           <View id="native-mail-bottom" />
         </View>
       </ScrollView>
-      {!allowSend && !loading && (
+      {blocked && !loading && (
         <Text className="native-mail-readonly">当前无法向此用户发送私信</Text>
       )}
       {reportId && (

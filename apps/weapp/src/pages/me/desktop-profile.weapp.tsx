@@ -18,6 +18,7 @@ import { NativeSettings } from '../../components/native-ui/settings.weapp'
 import { NativeMyIdentities } from './identities.weapp'
 import { openMessaging } from '../../components/messaging-drawer'
 import { productRepository, request } from '../../features/product/product.repository'
+import { nativeMediaRefreshEvent } from '../../features/product/native-refresh'
 import { readSession, saveSession } from '../../features/product/session'
 import { openNativeDetail, switchNativeSection } from '../../features/native-navigation/index.weapp'
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
@@ -115,7 +116,24 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
   const [badge, setBadge] = useState<BadgePreferenceResponse | null>(null)
   const [cover, setCover] = useState<string | null>(null)
   const [coverFailed, setCoverFailed] = useState(false)
-  useEffect(() => setCoverFailed(false), [user.coverUrl, cover])
+  const [coverRetryNonce, setCoverRetryNonce] = useState(0)
+  const coverLoadedRef = useRef(false)
+  useEffect(() => {
+    setCoverFailed(false)
+    setCoverRetryNonce(0)
+    coverLoadedRef.current = false
+  }, [user.coverUrl, cover])
+  useEffect(() => {
+    const reload = () => {
+      if (coverLoadedRef.current) return
+      setCoverFailed(false)
+      setCoverRetryNonce((n) => n + 1)
+    }
+    Taro.eventCenter.on(nativeMediaRefreshEvent, reload)
+    return () => {
+      Taro.eventCenter.off(nativeMediaRefreshEvent, reload)
+    }
+  }, [])
   useEffect(() => {
     let current = true
     setCover(null)
@@ -305,9 +323,19 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
       >
         <Image
           className="native-profile-card__background"
-          src={personalBackgroundUrl(coverFailed ? null : user.coverUrl || cover)}
+          src={(() => {
+            const url = personalBackgroundUrl(coverFailed ? null : user.coverUrl || cover)
+            if (!url || coverRetryNonce <= 0 || !/^https?:\/\//i.test(url)) return url
+            return `${url}${url.includes('?') ? '&' : '?'}_r=${coverRetryNonce}`
+          })()}
           mode="aspectFill"
-          onError={() => setCoverFailed(true)}
+          onLoad={() => {
+            coverLoadedRef.current = true
+          }}
+          onError={() => {
+            coverLoadedRef.current = false
+            setCoverFailed(true)
+          }}
         />
         <View className="native-profile-card__shade" />
         <Button
@@ -429,7 +457,7 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
       ) : (
         functionGrid
       )}
-      <NativeWebsiteLink />
+      <NativeWebsiteLink showVersion />
       {teamChoices.length > 0 && (
         <NativeDialog title="选择要管理的球队" onClose={() => setTeamChoices([])}>
           {teamChoices.map((team) => (
@@ -555,6 +583,10 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
       )}
       {avatar && (
         <AvatarCropper
+          currentImageUrl={user.avatarUrl || '/api/media/defaults/user-avatar-01-v1.webp'}
+          currentLabel={
+            user.avatarUrl && !/\/defaults\//.test(user.avatarUrl) ? '当前头像' : '默认头像'
+          }
           onCancel={() => setAvatar(false)}
           onConfirm={async (image) => {
             const updated = await productRepository.uploadAvatar(image)
@@ -574,6 +606,8 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
       {background && (
         <NativePersonalCoverEditor
           userId={user.id}
+          currentImageUrl={personalBackgroundUrl(cover)}
+          currentLabel={cover && !/\/defaults\//.test(cover) ? '当前背景' : '默认背景'}
           onClose={() => setBackground(false)}
           onSaved={(updated, url) => {
             setCover(url)

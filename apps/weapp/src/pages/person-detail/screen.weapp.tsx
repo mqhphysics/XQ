@@ -22,7 +22,6 @@ import { openPost } from '../../features/product/post-navigation'
 import { EditProfile } from '../me/desktop-profile.weapp'
 import './index.weapp.scss'
 import { openMessaging } from '../../components/messaging-drawer/index.weapp'
-import { nativeWriteEnabled } from '../../features/native-social/config.weapp'
 import { refereeApi, type RefereeProfile } from '../../features/referee-profile/repository.weapp'
 import { NativeRefereePanel } from '../../features/referee-profile/panel.weapp'
 
@@ -118,9 +117,7 @@ export default function NativePersonScreen({
                 {person.bio || '还没有填写个人简介'}
               </Text>
             </View>
-            {nativeWriteEnabled('privateMessages') &&
-              person.messageable &&
-              viewer?.id !== person.id && (
+            {person.messageable && viewer?.id !== person.id && (
                 <Button
                   className="native-person-message"
                   onClick={() => void openMessaging(person)}

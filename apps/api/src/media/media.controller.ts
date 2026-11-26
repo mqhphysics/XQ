@@ -42,7 +42,7 @@ export class MediaController {
     @Body() body: UploadAvatarDto,
     @Req() request: RequestWithId,
   ) {
-    return this.mediaService.updateMyAvatar(authorization, body.dataUrl, getRequestId(request))
+    return this.mediaService.updateMyAvatar(authorization, body, getRequestId(request))
   }
 
   @Put('players/:playerId/avatar')
@@ -58,7 +58,7 @@ export class MediaController {
     return this.mediaService.updatePlayerAvatar(
       authorization,
       playerId,
-      body.dataUrl,
+      body,
       getRequestId(request),
     )
   }

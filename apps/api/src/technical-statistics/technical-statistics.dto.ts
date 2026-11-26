@@ -17,6 +17,8 @@ import {
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 export class TechnicalTotalsDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100000) corners?: number
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100000) aerialSuccess?: number
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100000) aerialFailure?: number
   @ApiProperty() @IsInt() @Min(0) @Max(100000) passSuccess!: number
   @ApiProperty() @IsInt() @Min(0) @Max(100000) passFailure!: number
   @ApiProperty() @IsInt() @Min(0) @Max(100000) tackleSuccess!: number
@@ -34,10 +36,10 @@ export class TechnicalTotalsDto {
   @ApiProperty() @IsInt() @Min(0) @Max(100000) chancesMissed!: number
 }
 export class TechnicalStatisticsQueryDto {
-  @ApiPropertyOptional({ enum: [1, 2, 3] })
+  @ApiPropertyOptional({ enum: [1, 2, 3, 4] })
   @IsOptional()
   @Type(() => Number)
-  @IsIn([1, 2, 3])
+  @IsIn([1, 2, 3, 4])
   schemaVersion?: number
 }
 
@@ -51,10 +53,12 @@ export class TechnicalOperationDto {
   @ApiPropertyOptional({ format: 'uuid', nullable: true }) @IsOptional() @IsUUID() playerId?:
     | string
     | null
-  @ApiPropertyOptional({ enum: ['PASS', 'TACKLE', 'DRIBBLE', 'SHOT', 'FOUL', 'CHANCE', 'CORNER'] })
+  @ApiPropertyOptional({
+    enum: ['PASS', 'TACKLE', 'DRIBBLE', 'SHOT', 'FOUL', 'CHANCE', 'CORNER', 'AERIAL'],
+  })
   @IsOptional()
-  @IsIn(['PASS', 'TACKLE', 'DRIBBLE', 'SHOT', 'FOUL', 'CHANCE', 'CORNER'])
-  metric?: 'PASS' | 'TACKLE' | 'DRIBBLE' | 'SHOT' | 'FOUL' | 'CHANCE' | 'CORNER'
+  @IsIn(['PASS', 'TACKLE', 'DRIBBLE', 'SHOT', 'FOUL', 'CHANCE', 'CORNER', 'AERIAL'])
+  metric?: 'PASS' | 'TACKLE' | 'DRIBBLE' | 'SHOT' | 'FOUL' | 'CHANCE' | 'CORNER' | 'AERIAL'
   @ApiPropertyOptional({
     enum: [
       'SUCCESS',
@@ -100,7 +104,7 @@ export class TechnicalOperationDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(240) reason?: string
 }
 export class RecordTechnicalStatisticsDto {
-  @ApiPropertyOptional({ enum: [1, 2, 3] }) @IsOptional() @IsIn([1, 2, 3]) schemaVersion?: number
+  @ApiPropertyOptional({ enum: [1, 2, 3, 4] }) @IsOptional() @IsIn([1, 2, 3, 4]) schemaVersion?: number
   @ApiProperty({ minimum: 0 }) @IsInt() @Min(0) expectedVersion!: number
   @ApiProperty({ type: [TechnicalOperationDto], minItems: 1, maxItems: 100 })
   @IsArray()

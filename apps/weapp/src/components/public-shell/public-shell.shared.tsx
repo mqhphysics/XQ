@@ -249,11 +249,12 @@ export function PublicShell({
     } else {
       if (section === normalizedActive && !showBack) {
         if (section === 'team') setNativeTeamReplay((value) => value + 1)
+        Taro.eventCenter.trigger('xiaoqiu:native-section-reselect', section)
         onActiveReselect?.()
       } else
         await switchNativeSection(
           section === 'teams' ? 'team' : section === 'tournaments' ? 'data' : section,
-          tournamentId,
+          showBack ? undefined : tournamentId,
         )
     }
   }

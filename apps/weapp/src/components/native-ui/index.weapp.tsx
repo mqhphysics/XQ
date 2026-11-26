@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { NativeDialogProps } from './index'
 import { holdNativeOverlay } from '../../features/native-navigation/overlay.weapp'
 import { registerDialogScroll } from '../../features/native-navigation/dialog-scroll.weapp'
-import { useDialogViewport } from './dialog-viewport.weapp'
+import { DIALOG_FOCUS_EVENT, useDialogViewport } from './dialog-viewport.weapp'
 import { dialogBodyHeight } from './dialog-size.logic'
 import {
   confirmNativeDiscard,
@@ -44,9 +44,17 @@ export function NativeDialog({
   })
   const contentId = `native-dialog-content-${useId().replace(/[^a-z0-9]/gi, '')}`
   const info = Taro.getWindowInfo()
+  const menu =
+    typeof Taro.getMenuButtonBoundingClientRect === 'function'
+      ? Taro.getMenuButtonBoundingClientRect()
+      : null
+  const capsuleBottom =
+    menu && menu.bottom > 0 ? menu.bottom : (info.statusBarHeight || 20) + 38
+  const topInset = Math.max(16, Math.ceil(capsuleBottom + 8))
   const viewport = useDialogViewport(info)
+  const bodyViewport = Math.max(220, viewport - Math.max(0, topInset - 16))
   const [contentHeight, setContentHeight] = useState<number | null>(null)
-  const height = dialogBodyHeight(viewport, {
+  const height = dialogBodyHeight(bodyViewport, {
     bodyHeight,
     compact,
     contentHeight,
@@ -78,11 +86,86 @@ export function NativeDialog({
      comp boundary), so the focused block is measured and scrolled to with scrollTop instead. */
   const [focusTop, setFocusTop] = useState<number | null>(null)
   const scrollPosition = useRef(0),
-    scrollLimit = useRef(0)
+    scrollLimit = useRef(0),
+    focusedInputId = useRef(''),
+    prevViewport = useRef(viewport),
+    revealingRef = useRef(false),
+    revealClearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const scrollBounds = useRef<{ top: number; bottom: number } | null>(null)
   const dragScrollingRef = useRef(false)
   const [dragScrolling, setDragScrolling] = useState(false)
   const scrollId = contentId + '-scroll'
+  useEffect(() => {
+    if (fullScreen) return
+    let active = true
+    const revealTimerRef = { current: undefined as ReturnType<typeof setTimeout> | undefined }
+    const revealFocusedInput = (targetId: string) => {
+      if (!targetId) return
+      clearTimeout(revealTimerRef.current)
+      revealTimerRef.current = setTimeout(() => {
+        if (!active) return
+        const query = Taro.createSelectorQuery()
+        query.select(`#${scrollId}`).boundingClientRect()
+        query.select(`#${scrollId}`).scrollOffset()
+        query.selectAll(`#${targetId}`).boundingClientRect()
+        query.selectAll(`.native-dialog >>> #${targetId}`).boundingClientRect()
+        query.exec((result: unknown[]) => {
+          type Box = { top?: number; bottom?: number; scrollTop?: number }
+          if (!active) return
+          const scroll = (result?.[0] as Box | null) ?? null
+          const offset = (result?.[1] as Box | null) ?? null
+          const candidates = [
+            ...(Array.isArray(result?.[2]) ? (result[2] as Box[]) : []),
+            ...(Array.isArray(result?.[3]) ? (result[3] as Box[]) : []),
+          ]
+          const target = candidates.find(
+            (item) => typeof item?.top === 'number' && typeof item?.bottom === 'number',
+          )
+          if (
+            !scroll ||
+            typeof scroll.top !== 'number' ||
+            typeof scroll.bottom !== 'number' ||
+            !target ||
+            typeof target.top !== 'number' ||
+            typeof target.bottom !== 'number'
+          )
+            return
+          const currentTop = offset?.scrollTop ?? scrollPosition.current
+          let nextTop: number | null = null
+          if (target.bottom > scroll.bottom - 12) {
+            nextTop = Math.max(0, Math.round(currentTop + (target.bottom - (scroll.bottom - 12))))
+          } else if (target.top < scroll.top + 8) {
+            nextTop = Math.max(0, Math.round(currentTop - (scroll.top + 8 - target.top)))
+          }
+          if (nextTop !== null && Math.abs(nextTop - currentTop) > 4) {
+            revealingRef.current = true
+            clearTimeout(revealClearTimer.current)
+            setFocusTop(nextTop)
+            revealClearTimer.current = setTimeout(() => {
+              revealingRef.current = false
+              setFocusTop(null)
+            }, 320)
+          }
+        })
+      }, 120)
+    }
+    const onInputFocus = (id?: unknown) => {
+      const targetId = typeof id === 'string' ? id : ''
+      focusedInputId.current = targetId
+      if (targetId) revealFocusedInput(targetId)
+    }
+    Taro.eventCenter?.on(DIALOG_FOCUS_EVENT, onInputFocus)
+    if (viewport < prevViewport.current && focusedInputId.current) {
+      revealFocusedInput(focusedInputId.current)
+    }
+    prevViewport.current = viewport
+    return () => {
+      active = false
+      clearTimeout(revealTimerRef.current)
+      Taro.eventCenter?.off(DIALOG_FOCUS_EVENT, onInputFocus)
+    }
+  }, [viewport, fullScreen, scrollId])
+  useEffect(() => () => clearTimeout(revealClearTimer.current), [])
   useEffect(
     () =>
       registerDialogScroll(contentId, {
@@ -170,7 +253,14 @@ export function NativeDialog({
           if (!busy) void requestClose()
         }}
       >
-        <View className="native-dialog-layout" style={fullScreen ? '' : `height:${viewport}px;`}>
+        <View
+          className="native-dialog-layout"
+          style={
+            fullScreen
+              ? ''
+              : `height:${viewport}px;padding-top:${topInset}px;padding-bottom:16px;`
+          }
+        >
           <View
             className={`native-dialog ${className}${fullScreen ? ' native-dialog--fullscreen' : ''}`}
             style={fullScreen ? `padding-top:${info.statusBarHeight || 0}px;` : ''}
@@ -208,6 +298,8 @@ export function NativeDialog({
                 id={scrollId}
                 className="native-dialog__body native-dialog__scroll"
                 scrollY
+                enhanced
+                scrollAnchoring
                 showScrollbar={false}
                 {...(focusTop !== null ? { scrollTop: focusTop } : {})}
                 scrollWithAnimation={!dragScrolling}

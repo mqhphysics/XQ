@@ -57,6 +57,27 @@
   font-size: 28px;
   font-weight: 700;
 }
+.native-reporter-filter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.native-reporter-filter .native-field.native-field {
+  flex: 1;
+  min-width: 0;
+  height: 72px;
+  margin: 0;
+  font-size: 26px;
+}
+.native-reporter-filter .native-button.native-button {
+  flex: none;
+  margin: 0;
+  min-height: 72px;
+  padding: 0 20px;
+  font-size: 25px;
+  white-space: nowrap;
+}
 .native-reporter-matches > button {
   display: flex;
   flex-direction: column;
@@ -198,4 +219,21 @@
 }
 .native-reporter-expand__chevron.is-expanded {
   transform: translateY(3px) rotate(225deg);
+}
+.native-recording-tool.is-locked {
+  background: #eff2ed;
+  color: #718172;
+}
+.native-recording-lock-actions {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+}
+.native-recording-lock-actions > button {
+  flex: 1;
+  margin: 0;
+}
+.native-report-appeal.native-button {
+  width: 100%;
+  margin-top: 14px;
 }

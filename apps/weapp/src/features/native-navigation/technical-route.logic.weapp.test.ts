@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { nativeTechnicalUrl, redirectedTechnicalUrl } from './technical-route.logic.weapp.ts'
+import {
+  nativeReporterGuidePath,
+  nativeTechnicalUrl,
+  redirectedTechnicalUrl,
+} from './technical-route.logic.weapp.ts'
 
-test('technical workbench legacy and package links resolve to the same physical page', () => {
+test('technical workbench and reporter guide links resolve to subpackage physical pages', () => {
+  assert.equal(redirectedTechnicalUrl(nativeReporterGuidePath), nativeReporterGuidePath)
   assert.equal(
     redirectedTechnicalUrl('/pages/readonly-match-detail/index?matchId=match-1&technical=1'),
     '/recording/technical/index?matchId=match-1',

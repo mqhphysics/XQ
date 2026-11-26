@@ -217,11 +217,18 @@ export function NativeMainPager() {
       setHomeScrollTarget('')
       Taro.nextTick(() => setHomeScrollTarget(id))
     }
+    const reselect = (section: string) => {
+      if (section !== 'home') return
+      setHomeScrollTarget('')
+      Taro.nextTick(() => setHomeScrollTarget('native-guide-home-hero'))
+    }
     Taro.eventCenter.on('xiaoqiu:native-post-published', published)
     Taro.eventCenter.on(nativeHomeScrollEvent, scroll)
+    Taro.eventCenter.on('xiaoqiu:native-section-reselect', reselect)
     return () => {
       Taro.eventCenter.off('xiaoqiu:native-post-published', published)
       Taro.eventCenter.off(nativeHomeScrollEvent, scroll)
+      Taro.eventCenter.off('xiaoqiu:native-section-reselect', reselect)
     }
   }, [])
   const select = async (target: number) => {

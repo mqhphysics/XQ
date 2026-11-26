@@ -567,8 +567,16 @@ export class MatchReportService {
             (binding.homeRosterSnapshotId !== previous.homeRosterSnapshotId ||
               binding.awayRosterSnapshotId !== previous.awayRosterSnapshotId ||
               binding.ruleVersionId !== previous.ruleVersionId)
-          )
-            throw conflict('该报告已绑定固定名单和规程版本，不能悄悄替换上下文')
+          ) {
+            const canUpgrade = await this.canUpgradeSnapshotBinding(
+              tx,
+              match,
+              previous,
+              binding,
+              privilege.administrator,
+            )
+            if (!canUpgrade) throw conflict('该报告已绑定固定名单和规程版本，不能悄悄替换上下文')
+          }
           const context = await this.context(tx, match, binding)
           if (!context.home || !context.away || !context.rule)
             throw conflict('双方名单必须锁定且对应本比赛，赛事必须有已发布规程版本')
@@ -578,8 +586,8 @@ export class MatchReportService {
           const fields = reviewing ? parseFields(previous!.fields) : body.fields!
           const finalScore =
             confirmScore ||
-            (body.action === 'SAVE_SCORE' && match.status === 'FINISHED') ||
-            (!privilege.administrator && officialScoreSaved)
+            (body.action === 'SAVE_SCORE' && (match.status === 'FINISHED' || privilege.administrator)) ||
+            officialScoreSaved
           if (
             !privilege.administrator &&
             officialScoreSaved &&
@@ -713,6 +721,14 @@ export class MatchReportService {
                 submitted.id,
               )
             const abandoned = fields.outcome === 'ABANDONED'
+            const nextStatus = abandoned
+              ? 'CANCELLED'
+              : liveReport && !clockStarted
+                ? 'SCHEDULED'
+                : liveReport &&
+                    (saveLive || (timing && this.clockNow() < timing.window.estimatedEndAt))
+                  ? 'LIVE'
+                  : 'FINISHED'
             await tx.match.updateMany({
               where: {
                 id: match.id,
@@ -721,14 +737,14 @@ export class MatchReportService {
               },
               data: {
                 confirmedReportVersion: version,
-                status: abandoned
-                  ? 'CANCELLED'
-                  : liveReport && !clockStarted
-                    ? 'SCHEDULED'
-                    : liveReport &&
-                        (saveLive || (timing && this.clockNow() < timing.window.estimatedEndAt))
-                      ? 'LIVE'
-                      : 'FINISHED',
+                status: nextStatus,
+                ...(nextStatus === 'FINISHED' || nextStatus === 'CANCELLED'
+                  ? {
+                      livePhase: null,
+                      livePhaseChangedAt: null,
+                      liveStreamUrl: null,
+                    }
+                  : {}),
                 ...(reporterFinalized && !match.reporterCompletedAt
                   ? { reporterCompletedAt: new Date(this.clockNow()) }
                   : {}),
@@ -746,6 +762,23 @@ export class MatchReportService {
                   abandoned || !fields.homePenaltyScore ? null : Number(fields.homePenaltyScore),
                 awayPenaltyScore:
                   abandoned || !fields.awayPenaltyScore ? null : Number(fields.awayPenaltyScore),
+                penaltyShootout:
+                  abandoned || !fields.homePenaltyScore
+                    ? Prisma.DbNull
+                    : fields.penaltyKicks?.length || fields.penaltyRounds
+                      ? {
+                          rounds: Math.max(
+                            fields.penaltyRounds ?? 5,
+                            ...(fields.penaltyKicks ?? []).map((k) => k.round),
+                          ),
+                          kicks: (fields.penaltyKicks ?? []).map((k) => ({
+                            round: k.round,
+                            side: k.side,
+                            outcome: k.outcome,
+                            playerId: k.playerId || null,
+                          })),
+                        }
+                      : Prisma.DbNull,
                 statusReason:
                   fields.outcome === 'FINISHED'
                     ? null
@@ -1104,10 +1137,96 @@ export class MatchReportService {
     if (!privilege.administrator && !privilege.reporter) throw forbidden('你没有这场比赛的报告权限')
   }
 
+  private async upgradeTeamSnapshotIfAllowed<
+    T extends { id: string; entries: Array<{ playerProfileId: string }> },
+  >(
+    tx: Database,
+    organizationId: string,
+    tournamentId: string,
+    teamId: string | null,
+    current: T | null,
+    allowSupersetUpgrade: boolean,
+  ): Promise<T | null> {
+    if (!teamId || !current) return current
+    const isEmpty = current.entries.length === 0
+    if (!isEmpty && !allowSupersetUpgrade) return current
+    const latestNonEmpty = await tx.rosterSnapshot.findFirst({
+      where: {
+        organizationId,
+        tournamentId,
+        teamId,
+        lockedAt: { not: null },
+        entries: { some: {} },
+      },
+      include: { entries: { orderBy: { sortOrder: 'asc' } } },
+      orderBy: { snapshotVersion: 'desc' },
+    })
+    if (!latestNonEmpty || latestNonEmpty.id === current.id) return current
+    if (isEmpty) return latestNonEmpty as unknown as T
+    const nextPlayerIds = new Set(latestNonEmpty.entries.map((entry) => entry.playerProfileId))
+    const superset = current.entries.every((entry) => nextPlayerIds.has(entry.playerProfileId))
+    return superset ? (latestNonEmpty as unknown as T) : current
+  }
+
+  private async canUpgradeSnapshotBinding(
+    tx: Database,
+    match: ReportMatch,
+    previous: MatchReportRevision,
+    binding: { homeRosterSnapshotId: string; awayRosterSnapshotId: string; ruleVersionId: string },
+    allowSupersetUpgrade: boolean,
+  ): Promise<boolean> {
+    if (binding.ruleVersionId !== previous.ruleVersionId) return false
+    const checks: Array<{ teamId: string | null; prevId: string; nextId: string }> = [
+      {
+        teamId: match.homeTeamId,
+        prevId: previous.homeRosterSnapshotId,
+        nextId: binding.homeRosterSnapshotId,
+      },
+      {
+        teamId: match.awayTeamId,
+        prevId: previous.awayRosterSnapshotId,
+        nextId: binding.awayRosterSnapshotId,
+      },
+    ]
+    for (const side of checks) {
+      if (side.prevId === side.nextId) continue
+      if (!side.teamId) return false
+      const [oldSnap, newSnap] = await Promise.all([
+        tx.rosterSnapshot.findFirst({
+          where: {
+            id: side.prevId,
+            organizationId: match.organizationId,
+            tournamentId: match.tournamentId,
+            teamId: side.teamId,
+            lockedAt: { not: null },
+          },
+          include: { entries: { select: { playerProfileId: true } } },
+        }),
+        tx.rosterSnapshot.findFirst({
+          where: {
+            id: side.nextId,
+            organizationId: match.organizationId,
+            tournamentId: match.tournamentId,
+            teamId: side.teamId,
+            lockedAt: { not: null },
+          },
+          include: { entries: { select: { playerProfileId: true } } },
+        }),
+      ])
+      if (!oldSnap || !newSnap || newSnap.entries.length === 0) return false
+      if (oldSnap.entries.length === 0) continue
+      if (!allowSupersetUpgrade) return false
+      const nextIds = new Set(newSnap.entries.map((entry) => entry.playerProfileId))
+      if (!oldSnap.entries.every((entry) => nextIds.has(entry.playerProfileId))) return false
+    }
+    return true
+  }
+
   private async context(
     tx: Database,
     match: ReportMatch,
     binding?: { homeRosterSnapshotId: string; awayRosterSnapshotId: string; ruleVersionId: string },
+    allowSupersetUpgrade = false,
   ) {
     // Read original player choices from the immutable report, not the current parent.
     if (binding && 'fields' in binding) {
@@ -1129,7 +1248,7 @@ export class MatchReportService {
         awayTeamId: frozen.awayTeamId,
       }
     }
-    const [home, away, rule] = await Promise.all([
+    const [rawHome, rawAway, rule] = await Promise.all([
       match.homeTeamId
         ? tx.rosterSnapshot.findFirst({
             where: {
@@ -1166,6 +1285,27 @@ export class MatchReportService {
         orderBy: { version: 'desc' },
       }),
     ])
+    const upgrade = Boolean(binding && 'fields' in binding)
+    const [home, away] = upgrade
+      ? await Promise.all([
+          this.upgradeTeamSnapshotIfAllowed(
+            tx,
+            match.organizationId,
+            match.tournamentId,
+            match.homeTeamId,
+            rawHome,
+            allowSupersetUpgrade,
+          ),
+          this.upgradeTeamSnapshotIfAllowed(
+            tx,
+            match.organizationId,
+            match.tournamentId,
+            match.awayTeamId,
+            rawAway,
+            allowSupersetUpgrade,
+          ),
+        ])
+      : [rawHome, rawAway]
     return { home, away, rule }
   }
   private async workspace(
@@ -1180,7 +1320,7 @@ export class MatchReportService {
   ) {
     const latest = await this.latest(tx, match)
     if (latest) this.requireUnchangedMatchContext(match, latest)
-    const context = await this.context(tx, match, latest ?? undefined)
+    const context = await this.context(tx, match, latest ?? undefined, privilege.administrator)
     const blockingReasons = this.blockingReasons(match, context)
     const structurallyReady = blockingReasons.length === 0
     if (privilege.reporterReason && !privilege.administrator)

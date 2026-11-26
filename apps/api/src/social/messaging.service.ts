@@ -8,6 +8,14 @@ import { MembershipStatus, NotificationType, UserStatus } from '../generated/pri
 import type { CreateDirectMessageDto } from './social.dto'
 import { SocialService } from './social.service'
 import { assertInteractionAllowed } from './interaction-policy'
+import {
+  OFFICIAL_ACCOUNTS,
+  OFFICIAL_USERNAMES,
+  canMessagePair,
+  ensureWelcomeMessagesForUser,
+  isAdminRoleSet,
+  officialOnlyDirectMessagesEnabled,
+} from './official-accounts'
 
 @Injectable()
 export class MessagingService {
@@ -47,6 +55,29 @@ export class MessagingService {
 
   async listConversations(authorization: string | undefined) {
     const session = await this.authService.requireSession(authorization)
+    const officialOnly = officialOnlyDirectMessagesEnabled()
+    const hasUserDelegate = Boolean(
+      (this.prisma as unknown as { user?: { findFirst?: unknown; findMany?: unknown } }).user
+        ?.findFirst,
+    )
+    if (hasUserDelegate) {
+      await ensureWelcomeMessagesForUser(
+        this.prisma,
+        session.organizationId,
+        session.userId,
+      ).catch(() => 0)
+    }
+
+    const viewerCohort =
+      hasUserDelegate &&
+      (
+        await this.prisma.user.findUnique({
+          where: { id: session.userId },
+          select: { profileCohort: true },
+        })
+      )?.profileCohort === 'OFFICIAL'
+    const senderIsAdmin = isAdminRoleSet(session.user.roles)
+
     const conversations = await this.prisma.directConversation.findMany({
       where: {
         organizationId: session.organizationId,
@@ -100,35 +131,102 @@ export class MessagingService {
         row.blockerUserId === session.userId ? row.blockedUserId : row.blockerUserId,
       ),
     )
+
+    const items = conversations.map((conversation) => {
+      const counterpart =
+        conversation.userOneId === session.userId ? conversation.userTwo : conversation.userOne
+      const latest = conversation.messages[0]
+      const isBlocked = blockedIds.has(counterpart.id)
+      const recipientIsOfficial = counterpart.profileCohort === 'OFFICIAL'
+      const pairAllowed = canMessagePair({
+        officialOnly,
+        senderIsOfficial: Boolean(viewerCohort),
+        senderIsAdmin,
+        recipientIsOfficial,
+      })
+      const canSend = !isBlocked && pairAllowed
+      return {
+        id: conversation.id,
+        counterpart: mapUser(counterpart, session.organizationId),
+        canSend,
+        blocked: isBlocked,
+        sendDisabledReason: isBlocked
+          ? '已拉黑，暂无法发送私信'
+          : !pairAllowed
+            ? '功能暂不开放'
+            : null,
+        lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
+        latestMessage: latest
+          ? {
+              id: latest.id,
+              body: visibleMessageBody(latest),
+              isMine: latest.senderUserId === session.userId,
+              createdAt: latest.createdAt.toISOString(),
+              ...messageNotice(latest),
+            }
+          : null,
+        unreadCount: unreadByConversation.get(conversation.id) ?? 0,
+      }
+    })
+
+    const officialUsers = (
+      hasUserDelegate
+        ? await this.prisma.user.findMany({
+            where: {
+              loginNameNormalized: { in: OFFICIAL_USERNAMES },
+              status: UserStatus.ACTIVE,
+              profileCohort: 'OFFICIAL',
+              memberships: {
+                some: { organizationId: session.organizationId, status: MembershipStatus.ACTIVE },
+              },
+            },
+            select: {
+              id: true,
+              loginNameNormalized: true,
+              displayName: true,
+              avatarUrl: true,
+              bio: true,
+            },
+          })
+        : []
+    ).filter((account) => account.id !== session.userId)
+
+    const officialAccounts = OFFICIAL_ACCOUNTS.flatMap((descriptor) => {
+      const account = officialUsers.find(
+        (candidate) => candidate.loginNameNormalized === descriptor.username,
+      )
+      if (!account) return []
+      const existing = items.find((item) => item.counterpart.id === account.id)
+      const isBlocked = blockedIds.has(account.id)
+      return [
+        {
+          id: account.id,
+          username: account.loginNameNormalized,
+          displayName: account.displayName || descriptor.displayName,
+          avatarUrl: account.avatarUrl ?? descriptor.defaultAvatarPath,
+          bio: account.bio ?? descriptor.bio,
+          official: true,
+          conversationId: existing?.id ?? null,
+          canSend: !isBlocked,
+          blocked: isBlocked,
+          lastMessageAt: existing?.lastMessageAt ?? null,
+          latestMessage: existing?.latestMessage ?? null,
+          unreadCount: existing?.unreadCount ?? 0,
+        },
+      ]
+    })
+
     return {
       canSend: canSendDirectMessages(session),
-      items: conversations.map((conversation) => {
-        const counterpart =
-          conversation.userOneId === session.userId ? conversation.userTwo : conversation.userOne
-        const latest = conversation.messages[0]
-        return {
-          id: conversation.id,
-          counterpart: mapUser(counterpart, session.organizationId),
-          canSend: !blockedIds.has(counterpart.id),
-          blocked: blockedIds.has(counterpart.id),
-          lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
-          latestMessage: latest
-            ? {
-                id: latest.id,
-                body: visibleMessageBody(latest),
-                isMine: latest.senderUserId === session.userId,
-                createdAt: latest.createdAt.toISOString(),
-                ...messageNotice(latest),
-              }
-            : null,
-          unreadCount: unreadByConversation.get(conversation.id) ?? 0,
-        }
-      }),
+      officialOnly,
+      officialAccounts,
+      items,
     }
   }
 
   async listMessages(authorization: string | undefined, conversationId: string) {
     const session = await this.authService.requireSession(authorization)
+    const officialOnly = officialOnlyDirectMessagesEnabled()
     const conversation = await this.requireParticipant(session, conversationId)
     const messages = await this.prisma.directMessage.findMany({
       where: { organizationId: session.organizationId, conversationId },
@@ -149,12 +247,32 @@ export class MessagingService {
         select: { id: true },
       }),
     )
+    const senderRecord =
+      (
+        this.prisma as unknown as { user?: { findUnique?: unknown } }
+      ).user?.findUnique
+        ? await this.prisma.user.findUnique({
+            where: { id: session.userId },
+            select: { profileCohort: true },
+          })
+        : null
+    const pairAllowed = canMessagePair({
+      officialOnly,
+      senderIsOfficial: senderRecord?.profileCohort === 'OFFICIAL',
+      senderIsAdmin: isAdminRoleSet(session.user.roles),
+      recipientIsOfficial: counterpart.profileCohort === 'OFFICIAL',
+    })
     return {
       conversation: {
         id: conversation.id,
         counterpart: mapUser(counterpart, session.organizationId),
-        canSend: !blocked,
+        canSend: !blocked && pairAllowed,
         blocked,
+        sendDisabledReason: blocked
+          ? '已拉黑，暂无法发送私信'
+          : !pairAllowed
+            ? '功能暂不开放'
+            : null,
       },
       items: messages.reverse().map((message) => ({
         id: message.id,
@@ -204,6 +322,7 @@ export class MessagingService {
     input: CreateDirectMessageDto,
   ) {
     const session = await this.authService.requireSession(authorization)
+    const officialOnly = officialOnlyDirectMessagesEnabled()
     const body = input.body.trim()
     if (!canSendDirectMessages(session))
       throw new ApiHttpException(HttpStatus.FORBIDDEN, {
@@ -219,9 +338,33 @@ export class MessagingService {
           status: MembershipStatus.ACTIVE,
           user: { status: UserStatus.ACTIVE },
         },
-        select: { userId: true },
+        select: { userId: true, user: { select: { profileCohort: true } } },
       })
       if (!recipient) throw notFound('该用户不在当前组织或已停用')
+      if (officialOnly) {
+        const senderUser = (
+          tx as unknown as {
+            user?: { findUnique?: (args: unknown) => Promise<{ profileCohort?: string } | null> }
+          }
+        ).user?.findUnique
+          ? await tx.user.findUnique({
+              where: { id: session.userId },
+              select: { profileCohort: true },
+            })
+          : null
+        const allowed = canMessagePair({
+          officialOnly: true,
+          senderIsOfficial: senderUser?.profileCohort === 'OFFICIAL',
+          senderIsAdmin: isAdminRoleSet(session.user.roles),
+          recipientIsOfficial: recipient.user?.profileCohort === 'OFFICIAL',
+        })
+        if (!allowed) {
+          throw new ApiHttpException(HttpStatus.FORBIDDEN, {
+            code: ERROR_CODES.FORBIDDEN,
+            message: '功能暂不开放',
+          })
+        }
+      }
       const canonicalRecipientId = recipient.userId
       if (canonicalRecipientId === session.userId) throw badRequest('不能给自己发送私信')
       await assertInteractionAllowed(tx, session.organizationId, session.userId, [
@@ -349,7 +492,47 @@ export function messageNotice(message: {
           actionPath: String(data.actionPath),
         }
       : null
-  return { kind: notice ? ('ADMIN_NOTICE' as const) : ('USER' as const), notice }
+  const handover =
+    message.kind === 'ROLE_HANDOVER' &&
+    message.moderationStatus !== 'HIDDEN' &&
+    data &&
+    [
+      'applicationId',
+      'roleKind',
+      'teamId',
+      'teamName',
+      'applicantUserId',
+      'applicantName',
+      'status',
+    ].every((key) => typeof data[key] === 'string') &&
+    typeof data.expectedVersion === 'number'
+      ? {
+          applicationId: String(data.applicationId),
+          roleKind: (data.roleKind === 'TEAM_COACH' ? 'TEAM_COACH' : 'TEAM_CAPTAIN') as
+            | 'TEAM_CAPTAIN'
+            | 'TEAM_COACH',
+          teamId: String(data.teamId),
+          teamName: String(data.teamName),
+          applicantUserId: String(data.applicantUserId),
+          applicantName: String(data.applicantName),
+          applicantAvatarUrl:
+            typeof data.applicantAvatarUrl === 'string' ? data.applicantAvatarUrl : null,
+          expectedVersion: Number(data.expectedVersion),
+          status: (data.status === 'ACCEPTED' || data.status === 'DECLINED'
+            ? data.status
+            : 'PENDING') as 'PENDING' | 'ACCEPTED' | 'DECLINED',
+          decidedAt: typeof data.decidedAt === 'string' ? data.decidedAt : null,
+        }
+      : null
+  return {
+    kind: notice
+      ? ('ADMIN_NOTICE' as const)
+      : handover
+        ? ('ROLE_HANDOVER' as const)
+        : ('USER' as const),
+    notice,
+    handover,
+  }
 }
 
 function mapUser(
@@ -357,6 +540,8 @@ function mapUser(
     id: string
     displayName: string
     avatarUrl: string | null
+    profileCohort?: string
+    bio?: string | null
     playerProfile: { organizationId: string; avatarUrl: string | null } | null
   },
   _organizationId: string,
@@ -365,6 +550,8 @@ function mapUser(
     id: user.id,
     displayName: user.displayName,
     avatarUrl: user.avatarUrl,
+    ...(user.profileCohort === 'OFFICIAL' ? { official: true } : {}),
+    ...(user.bio !== undefined ? { bio: user.bio } : {}),
   }
 }
 

@@ -3,6 +3,9 @@ export type MatchClockSnapshot = MatchClockDto
 export type MatchClockPhase = MatchClockDto['phase']
 const timestamp = (value: string | null) => (value ? Date.parse(value) : NaN)
 export function projectMatchClock(clock: MatchClockSnapshot, elapsedSinceRead: number) {
+  const deltaSeconds = Number.isFinite(elapsedSinceRead)
+    ? Math.max(0, Math.floor(elapsedSinceRead / 1000))
+    : 0
   if (
     clock.phase === 'PENDING' ||
     clock.phase === 'UNAVAILABLE' ||
@@ -15,6 +18,27 @@ export function projectMatchClock(clock: MatchClockSnapshot, elapsedSinceRead: n
       elapsedSeconds: clock.elapsedSeconds,
       phaseElapsedSeconds: clock.phaseElapsedSeconds,
     }
+  if (clock.livePhase === 'PENALTY_SHOOTOUT') {
+    return {
+      phase: 'PENALTY_SHOOTOUT' as const,
+      elapsedSeconds: clock.elapsedSeconds,
+      phaseElapsedSeconds: clock.phaseElapsedSeconds,
+    }
+  }
+  if (clock.livePhase === 'HALF_TIME') {
+    return {
+      phase: 'HALF_TIME' as const,
+      elapsedSeconds: clock.elapsedSeconds,
+      phaseElapsedSeconds: clock.phaseElapsedSeconds + deltaSeconds,
+    }
+  }
+  if (clock.livePhase === 'FIRST_HALF' || clock.livePhase === 'SECOND_HALF') {
+    return {
+      phase: clock.livePhase,
+      elapsedSeconds: clock.elapsedSeconds + deltaSeconds,
+      phaseElapsedSeconds: clock.phaseElapsedSeconds + deltaSeconds,
+    }
+  }
   const now = timestamp(clock.serverNow) + Math.max(0, elapsedSinceRead),
     start = timestamp(clock.startedAt)
   if (!Number.isFinite(now) || !Number.isFinite(start))

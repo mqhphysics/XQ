@@ -23,6 +23,7 @@ import { NativePlayerFace } from '../../components/native-ui/player-face.weapp'
 import { positionLabel } from '../../features/product/product.format.weapp'
 import { useNativePreferences } from '../../components/native-ui/preferences.weapp'
 import { qualityChanges, type QualitySeen } from './reporter-quality.logic'
+import { openNativeReporterGuide } from '../../features/native-navigation/index.weapp'
 
 export function NativeMyIdentities({
   user,
@@ -584,6 +585,12 @@ function NativeReporterQuality() {
           )}
           <Button className="native-button" onClick={() => setRules(!rules)}>
             评分说明
+          </Button>
+          <Button
+            className="native-button"
+            onClick={() => void openNativeReporterGuide()}
+          >
+            信息录入引导
           </Button>
           {rules && (
             <NativeDialog title="评分说明" onClose={() => setRules(false)}>

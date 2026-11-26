@@ -38,6 +38,7 @@ export function NativeRefreshScope({ active, children }: PropsWithChildren<{ act
     lock.current = true
     setRefreshing(true)
     invalidateNativeProductReads()
+    Taro.eventCenter.trigger(nativeMediaRefreshEvent)
     try {
       const results = await Promise.allSettled([
         refreshNativeCurrentUser(),
@@ -63,6 +64,7 @@ export function NativeRefreshScope({ active, children }: PropsWithChildren<{ act
 }
 
 export const nativeMatchReportChanged = 'xiaoqiu:native-match-report-changed'
+export const nativeMediaRefreshEvent = 'xiaoqiu:native-media-refresh'
 
 export function useNativeRefreshTask(load: Task, refreshAfterReport = false) {
   const tasks = useContext(RefreshContext)?.tasks

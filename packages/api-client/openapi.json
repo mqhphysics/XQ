@@ -1039,6 +1039,52 @@
         ]
       }
     },
+    "/api/me/identity/applications/{id}/handover": {
+      "post": {
+        "operationId": "IdentityController_handover",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoverIdentityApplicationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/api/me/identity/confirm": {
       "post": {
         "operationId": "IdentityController_confirm",
@@ -4100,6 +4146,104 @@
         ]
       }
     },
+    "/api/me/image-transfers/{id}": {
+      "put": {
+        "operationId": "ImageTransferController_begin",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeginImageTransferDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageTransferDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "image-transfer"
+        ]
+      }
+    },
+    "/api/me/image-transfers/{id}/parts/{index}": {
+      "put": {
+        "operationId": "ImageTransferController_part",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageTransferPartDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageTransferDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "image-transfer"
+        ]
+      }
+    },
     "/api/media-assets": {
       "post": {
         "operationId": "ManagedMediaController_submit",
@@ -4493,104 +4637,6 @@
         ],
         "tags": [
           "results"
-        ]
-      }
-    },
-    "/api/me/image-transfers/{id}": {
-      "put": {
-        "operationId": "ImageTransferController_begin",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BeginImageTransferDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImageTransferDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "image-transfer"
-        ]
-      }
-    },
-    "/api/me/image-transfers/{id}/parts/{index}": {
-      "put": {
-        "operationId": "ImageTransferController_part",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "index",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ImageTransferPartDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImageTransferDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "image-transfer"
         ]
       }
     },
@@ -5454,6 +5500,517 @@
         "summary": "使用当前组织的AI连接识别四官表，仅返回待核对字段，不保存或发布",
         "tags": [
           "match-report"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets": {
+      "get": {
+        "operationId": "MatchOfficialSheetsController_list",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetListResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取本场比赛已上传的四官表原图列表",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/uploads/{uploadId}": {
+      "put": {
+        "operationId": "MatchOfficialSheetsController_begin",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeginOfficialSheetUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetUploadSessionDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "初始化或恢复四官表原图分片上传会话",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/uploads/{uploadId}/chunks/{index}": {
+      "put": {
+        "operationId": "MatchOfficialSheetsController_chunk",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfficialSheetChunkDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetChunkAckDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "幂等上传单个四官表原图分片",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/uploads/{uploadId}/complete": {
+      "post": {
+        "operationId": "MatchOfficialSheetsController_complete",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteOfficialSheetUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetCompleteResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "校验合并分片并按原图尺寸保真保存四官表",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/{sheetId}": {
+      "delete": {
+        "operationId": "MatchOfficialSheetsController_remove",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sheetId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetListResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除已上传的四官表原图记录",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/recognize": {
+      "post": {
+        "operationId": "MatchOfficialSheetsController_recognize",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartOfficialSheetRecognitionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetAiJobDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "提交本场四官表原图至 DeepSeek AI 异步识别",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/recognition-jobs/{jobId}": {
+      "get": {
+        "operationId": "MatchOfficialSheetsController_recognitionJob",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetAiJobDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "轮询四官表 AI 识别任务状态与结构化结果",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/recognition-jobs/{jobId}/defer": {
+      "post": {
+        "operationId": "MatchOfficialSheetsController_deferRecognitionJob",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetAiJobDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "将四官表 AI 识别转为后台完成并通过站内信通知",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/media/official-sheets/{sheetId}/{fileName}": {
+      "get": {
+        "operationId": "OfficialSheetMediaController_media",
+        "parameters": [
+          {
+            "name": "sheetId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fileName",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "读取四官表原图（无 ?w= 参数时返回 100% 原始文件）",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/official-sheets": {
+      "get": {
+        "operationId": "OfficialSheetsAiController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "供管理员及外部 AI 客户端检索待处理或历史四官表原图",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/official-sheets/{sheetId}": {
+      "get": {
+        "operationId": "OfficialSheetsAiController_detail",
+        "parameters": [
+          {
+            "name": "sheetId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "按四官表 ID 获取比赛上下文及原图数据（支持 includeBase64=true）",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/official-sheets/{sheetId}/status": {
+      "post": {
+        "operationId": "OfficialSheetsAiController_updateStatus",
+        "parameters": [
+          {
+            "name": "sheetId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOfficialSheetAiStatusDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetItemDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新四官表 AI 识别处理状态与备注",
+        "tags": [
+          "official-sheets"
         ]
       }
     },
@@ -6343,6 +6900,51 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/StartMatchClockDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchClockDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "match-clock"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/live-state": {
+      "post": {
+        "operationId": "MatchClockController_updateLiveState",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMatchLiveStateDto"
               }
             }
           }
@@ -8964,7 +9566,8 @@
               "enum": [
                 1,
                 2,
-                3
+                3,
+                4
               ]
             }
           }
@@ -9261,7 +9864,7 @@
   "info": {
     "title": "晓球 API",
     "description": "",
-    "version": "0.9.4",
+    "version": "0.9.10",
     "contact": {}
   },
   "tags": [],
@@ -10069,6 +10672,30 @@
         "type": "object",
         "properties": {}
       },
+      "HandoverIdentityApplicationDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "ACCEPT",
+              "DECLINE"
+            ]
+          },
+          "expectedVersion": {
+            "type": "number",
+            "minimum": 1
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "decision",
+          "expectedVersion"
+        ]
+      },
       "ConfirmIdentityDto": {
         "type": "object",
         "properties": {}
@@ -10310,6 +10937,13 @@
           "avatarUrl": {
             "type": "string",
             "nullable": true
+          },
+          "official": {
+            "type": "boolean"
+          },
+          "bio": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -10479,6 +11113,63 @@
           "actionPath"
         ]
       },
+      "RoleHandoverNoticeDto": {
+        "type": "object",
+        "properties": {
+          "applicationId": {
+            "type": "string"
+          },
+          "roleKind": {
+            "type": "string",
+            "enum": [
+              "TEAM_CAPTAIN",
+              "TEAM_COACH"
+            ]
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "teamName": {
+            "type": "string"
+          },
+          "applicantUserId": {
+            "type": "string"
+          },
+          "applicantName": {
+            "type": "string"
+          },
+          "applicantAvatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "expectedVersion": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "ACCEPTED",
+              "DECLINED"
+            ]
+          },
+          "decidedAt": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "applicationId",
+          "roleKind",
+          "teamId",
+          "teamName",
+          "applicantUserId",
+          "applicantName",
+          "applicantAvatarUrl",
+          "expectedVersion",
+          "status"
+        ]
+      },
       "DirectMessagePreviewDto": {
         "type": "object",
         "properties": {
@@ -10498,7 +11189,8 @@
             "type": "string",
             "enum": [
               "USER",
-              "ADMIN_NOTICE"
+              "ADMIN_NOTICE",
+              "ROLE_HANDOVER"
             ]
           },
           "notice": {
@@ -10507,6 +11199,15 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/AdminMessageNoticeDto"
+              }
+            ]
+          },
+          "handover": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RoleHandoverNoticeDto"
               }
             ]
           }
@@ -10518,6 +11219,71 @@
           "createdAt",
           "kind",
           "notice"
+        ]
+      },
+      "OfficialAccountSummaryDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "bio": {
+            "type": "string",
+            "nullable": true
+          },
+          "official": {
+            "type": "boolean"
+          },
+          "conversationId": {
+            "type": "string",
+            "nullable": true
+          },
+          "canSend": {
+            "type": "boolean"
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "lastMessageAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "latestMessage": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DirectMessagePreviewDto"
+              }
+            ]
+          },
+          "unreadCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName",
+          "avatarUrl",
+          "bio",
+          "official",
+          "conversationId",
+          "canSend",
+          "blocked",
+          "lastMessageAt",
+          "latestMessage",
+          "unreadCount"
         ]
       },
       "DirectConversationSummaryDto": {
@@ -10534,6 +11300,10 @@
           },
           "blocked": {
             "type": "boolean"
+          },
+          "sendDisabledReason": {
+            "type": "string",
+            "nullable": true
           },
           "lastMessageAt": {
             "type": "string",
@@ -10568,6 +11338,15 @@
           "canSend": {
             "type": "boolean"
           },
+          "officialOnly": {
+            "type": "boolean"
+          },
+          "officialAccounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfficialAccountSummaryDto"
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -10594,6 +11373,10 @@
           },
           "blocked": {
             "type": "boolean"
+          },
+          "sendDisabledReason": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -10622,7 +11405,8 @@
             "type": "string",
             "enum": [
               "USER",
-              "ADMIN_NOTICE"
+              "ADMIN_NOTICE",
+              "ROLE_HANDOVER"
             ]
           },
           "notice": {
@@ -10631,6 +11415,15 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/AdminMessageNoticeDto"
+              }
+            ]
+          },
+          "handover": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RoleHandoverNoticeDto"
               }
             ]
           },
@@ -10970,6 +11763,13 @@
             "type": "string"
           },
           "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "official": {
+            "type": "boolean"
+          },
+          "bio": {
             "type": "string",
             "nullable": true
           },
@@ -12086,11 +12886,70 @@
         "properties": {
           "dataUrl": {
             "type": "string",
-            "description": "浏览器裁剪压缩后的 data URL；最大约 72 KiB 原始文件"
+            "description": "浏览器裁剪压缩后的 data URL；最大约 72 KiB 原始文件（小程序分片上传时可改传 imageUploadId）"
+          },
+          "imageUploadId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "通过 /me/image-transfers 分片上传后的图片标识"
+          }
+        }
+      },
+      "BeginImageTransferDto": {
+        "type": "object",
+        "properties": {
+          "characters": {
+            "type": "number",
+            "minimum": 32,
+            "maximum": 5600000
           }
         },
         "required": [
-          "dataUrl"
+          "characters"
+        ]
+      },
+      "ImageTransferDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "partCharacters": {
+            "type": "number"
+          },
+          "parts": {
+            "type": "number"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "received": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "partCharacters",
+          "parts",
+          "expiresAt",
+          "received"
+        ]
+      },
+      "ImageTransferPartDto": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "maxLength": 60000
+          }
+        },
+        "required": [
+          "content"
         ]
       },
       "SubmitMediaDto": {
@@ -12124,6 +12983,10 @@
             "minLength": 32,
             "maxLength": 14000000
           },
+          "imageUploadId": {
+            "type": "string",
+            "format": "uuid"
+          },
           "posterDataUrl": {
             "type": "string",
             "minLength": 32,
@@ -12133,8 +12996,7 @@
         "required": [
           "purpose",
           "targetId",
-          "clientSubmissionId",
-          "dataUrl"
+          "clientSubmissionId"
         ]
       },
       "ReviewMediaDto": {
@@ -12203,6 +13065,11 @@
           "ruleVersionId": {
             "type": "string",
             "format": "uuid"
+          },
+          "targetMatchId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "可选的目标淘汰赛比赛 ID，指定预览该比赛所属晋级轮次"
           }
         },
         "required": [
@@ -12215,6 +13082,11 @@
           "ruleVersionId": {
             "type": "string",
             "format": "uuid"
+          },
+          "targetMatchId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "可选的目标淘汰赛比赛 ID，指定预览该比赛所属晋级轮次"
           },
           "expectedVersion": {
             "type": "number",
@@ -12234,63 +13106,6 @@
           "expectedVersion",
           "sourceHash",
           "reason"
-        ]
-      },
-      "BeginImageTransferDto": {
-        "type": "object",
-        "properties": {
-          "characters": {
-            "type": "number",
-            "minimum": 32,
-            "maximum": 5600000
-          }
-        },
-        "required": [
-          "characters"
-        ]
-      },
-      "ImageTransferDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "partCharacters": {
-            "type": "number"
-          },
-          "parts": {
-            "type": "number"
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "received": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
-          }
-        },
-        "required": [
-          "id",
-          "partCharacters",
-          "parts",
-          "expiresAt",
-          "received"
-        ]
-      },
-      "ImageTransferPartDto": {
-        "type": "object",
-        "properties": {
-          "content": {
-            "type": "string",
-            "maxLength": 524288
-          }
-        },
-        "required": [
-          "content"
         ]
       },
       "PublicTournamentTeamListItemResponseDto": {
@@ -13090,6 +13905,40 @@
           "reportCompletedAt"
         ]
       },
+      "ReportPenaltyKickDto": {
+        "type": "object",
+        "properties": {
+          "round": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "HOME",
+              "AWAY"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "SCORED",
+              "MISSED"
+            ]
+          },
+          "playerId": {
+            "type": "string",
+            "description": "主罚球员 UUID；未填写传空字符串"
+          }
+        },
+        "required": [
+          "round",
+          "side",
+          "outcome",
+          "playerId"
+        ]
+      },
       "ReportEventDto": {
         "type": "object",
         "properties": {
@@ -13156,6 +14005,19 @@
           },
           "awayPenaltyScore": {
             "type": "string"
+          },
+          "penaltyRounds": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "点球大战总轮次（默认 5）"
+          },
+          "penaltyKicks": {
+            "description": "点球大战逐轮结果与主罚球员明细",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportPenaltyKickDto"
+            }
           },
           "outcome": {
             "type": "string",
@@ -13572,6 +14434,479 @@
         "required": [
           "sheet",
           "model"
+        ]
+      },
+      "OfficialSheetItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tournamentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "byteSize": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "pageLabel": {
+            "type": "string",
+            "nullable": true
+          },
+          "aiStatus": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "PROCESSED",
+              "FAILED",
+              "ARCHIVED"
+            ]
+          },
+          "aiProcessedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "aiNote": {
+            "type": "string",
+            "nullable": true
+          },
+          "aiResult": {
+            "type": "object",
+            "nullable": true
+          },
+          "uploadedByUserId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "uploadedByName": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "imageUrl": {
+            "type": "string"
+          },
+          "previewUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "matchId",
+          "tournamentId",
+          "fileName",
+          "mimeType",
+          "byteSize",
+          "width",
+          "height",
+          "pageLabel",
+          "aiStatus",
+          "aiProcessedAt",
+          "aiNote",
+          "aiResult",
+          "uploadedByUserId",
+          "uploadedByName",
+          "createdAt",
+          "imageUrl",
+          "previewUrl"
+        ]
+      },
+      "OfficialSheetListResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfficialSheetItemDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "BeginOfficialSheetUploadDto": {
+        "type": "object",
+        "properties": {
+          "totalBytes": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 26214400
+          },
+          "mimeType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          }
+        },
+        "required": [
+          "totalBytes",
+          "mimeType"
+        ]
+      },
+      "OfficialSheetUploadSessionDto": {
+        "type": "object",
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chunkBytes": {
+            "type": "number"
+          },
+          "totalChunks": {
+            "type": "number"
+          },
+          "receivedChunks": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "uploadId",
+          "chunkBytes",
+          "totalChunks",
+          "receivedChunks",
+          "expiresAt"
+        ]
+      },
+      "OfficialSheetChunkDto": {
+        "type": "object",
+        "properties": {
+          "dataBase64": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80000
+          }
+        },
+        "required": [
+          "dataBase64"
+        ]
+      },
+      "OfficialSheetChunkAckDto": {
+        "type": "object",
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "receivedChunksCount": {
+            "type": "number"
+          },
+          "totalChunks": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "uploadId",
+          "receivedChunksCount",
+          "totalChunks"
+        ]
+      },
+      "CompleteOfficialSheetUploadDto": {
+        "type": "object",
+        "properties": {
+          "pageLabel": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "OfficialSheetCompleteResponseDto": {
+        "type": "object",
+        "properties": {
+          "sheet": {
+            "$ref": "#/components/schemas/OfficialSheetItemDto"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfficialSheetItemDto"
+            }
+          }
+        },
+        "required": [
+          "sheet",
+          "items"
+        ]
+      },
+      "StartOfficialSheetRecognitionDto": {
+        "type": "object",
+        "properties": {
+          "sheetIds": {
+            "description": "待识别的四官表 ID，缺省识别本场全部四官表",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OfficialSheetAiEventResultDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "GOAL",
+              "OWN_GOAL",
+              "YELLOW_CARD",
+              "RED_CARD",
+              "SUBSTITUTION"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "HOME",
+              "AWAY"
+            ]
+          },
+          "minute": {
+            "type": "string"
+          },
+          "addedMinute": {
+            "type": "string"
+          },
+          "playerId": {
+            "type": "string"
+          },
+          "relatedPlayerId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "side",
+          "minute",
+          "addedMinute",
+          "playerId",
+          "relatedPlayerId"
+        ]
+      },
+      "OfficialSheetAiPenaltyKickResultDto": {
+        "type": "object",
+        "properties": {
+          "round": {
+            "type": "number"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "HOME",
+              "AWAY"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "SCORED",
+              "MISSED"
+            ]
+          },
+          "playerId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "round",
+          "side",
+          "outcome",
+          "playerId"
+        ]
+      },
+      "OfficialSheetAiParsedResultDto": {
+        "type": "object",
+        "properties": {
+          "homeScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "awayScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "homePenaltyScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "awayPenaltyScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "FINISHED",
+              "HOME_FORFEIT",
+              "AWAY_FORFEIT",
+              "ABANDONED"
+            ],
+            "nullable": true
+          },
+          "homeStarters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "awayStarters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfficialSheetAiEventResultDto"
+            }
+          },
+          "penaltyRounds": {
+            "type": "number",
+            "nullable": true
+          },
+          "penaltyKicks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfficialSheetAiPenaltyKickResultDto"
+            }
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "homeScore",
+          "awayScore",
+          "homePenaltyScore",
+          "awayPenaltyScore",
+          "outcome",
+          "homeStarters",
+          "awayStarters",
+          "events",
+          "penaltyRounds",
+          "penaltyKicks",
+          "notes"
+        ]
+      },
+      "OfficialSheetAiJobDto": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "COMPLETED",
+              "FAILED"
+            ]
+          },
+          "deferred": {
+            "type": "boolean"
+          },
+          "sheetIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "result": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OfficialSheetAiParsedResultDto"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "jobId",
+          "matchId",
+          "status",
+          "deferred",
+          "sheetIds",
+          "error",
+          "result",
+          "createdAt",
+          "completedAt"
+        ]
+      },
+      "UpdateOfficialSheetAiStatusDto": {
+        "type": "object",
+        "properties": {
+          "aiStatus": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "PROCESSED",
+              "FAILED",
+              "ARCHIVED"
+            ]
+          },
+          "aiNote": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "aiStatus"
         ]
       },
       "SeasonResponseDto": {
@@ -14371,9 +15706,28 @@
               "FIRST_HALF",
               "HALF_TIME",
               "SECOND_HALF",
+              "PENALTY_SHOOTOUT",
               "FINISHED",
               "UNAVAILABLE"
             ]
+          },
+          "livePhase": {
+            "type": "string",
+            "enum": [
+              "FIRST_HALF",
+              "HALF_TIME",
+              "SECOND_HALF",
+              "PENALTY_SHOOTOUT"
+            ],
+            "nullable": true
+          },
+          "livePhaseChangedAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "liveStreamUrl": {
+            "type": "string",
+            "nullable": true
           },
           "periodMinutes": {
             "type": "number"
@@ -14408,6 +15762,12 @@
           },
           "canStart": {
             "type": "boolean"
+          },
+          "canManageLive": {
+            "type": "boolean"
+          },
+          "canEditStream": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -14426,7 +15786,9 @@
           "halfTimeStartsAt",
           "secondHalfStartsAt",
           "endedAt",
-          "canStart"
+          "canStart",
+          "canManageLive",
+          "canEditStream"
         ]
       },
       "StartMatchClockDto": {
@@ -14435,6 +15797,39 @@
           "clientActionId": {
             "type": "string",
             "format": "uuid"
+          }
+        },
+        "required": [
+          "clientActionId"
+        ]
+      },
+      "UpdateMatchLiveStateDto": {
+        "type": "object",
+        "properties": {
+          "clientActionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "FIRST_HALF",
+              "HALF_TIME",
+              "SECOND_HALF",
+              "PENALTY_SHOOTOUT"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resetToScheduled": {
+            "type": "boolean"
+          },
+          "liveStreamUrl": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 500
           }
         },
         "required": [
@@ -15654,7 +17049,8 @@
             "enum": [
               1,
               2,
-              3
+              3,
+              4
             ]
           }
         }
@@ -15728,6 +17124,12 @@
         "type": "object",
         "properties": {
           "corners": {
+            "type": "number"
+          },
+          "aerialSuccess": {
+            "type": "number"
+          },
+          "aerialFailure": {
             "type": "number"
           },
           "passSuccess": {
@@ -15832,7 +17234,8 @@
               "SHOT",
               "FOUL",
               "CHANCE",
-              "CORNER"
+              "CORNER",
+              "AERIAL"
             ]
           },
           "outcome": {
@@ -15928,7 +17331,8 @@
             "enum": [
               1,
               2,
-              3
+              3,
+              4
             ]
           },
           "expectedVersion": {

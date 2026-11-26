@@ -1,25 +1,35 @@
 /**
- * Masonry columns for the desktop 首页 feed. Each column alternates image and text posts
- * (columns start on opposite kinds) so text-only posts don't pile up beside image posts.
- * Order within each kind stays newest-first; when one kind runs out the other fills in.
+ * Masonry columns for the 首页 feed. Always places each card into the currently shortest column
+ * (by estimated height) while preserving alternating image/text balance when heights tie or stay close.
  */
 export function alternatingColumns<T>(
   items: readonly T[],
   columnCount: number,
   hasImage: (item: T) => boolean,
+  estimateHeight?: (item: T) => number,
 ): T[][] {
-  const images = items.filter(hasImage)
-  const texts = items.filter((item) => !hasImage(item))
-  const columns: T[][] = Array.from({ length: Math.max(1, columnCount) }, () => [])
-  let row = 0
-  while (images.length || texts.length) {
-    for (let column = 0; column < columns.length; column += 1) {
-      const wantImage = (row + column) % 2 === 0
-      const next = (wantImage ? images : texts).shift() ?? (wantImage ? texts : images).shift()
-      if (next === undefined) break
-      columns[column]!.push(next)
+  const cols = Math.max(1, columnCount)
+  const columns: T[][] = Array.from({ length: cols }, () => [])
+  const heights = Array.from({ length: cols }, () => 0)
+  const pool = [...items]
+  const heightOf = estimateHeight ?? ((item: T) => (hasImage(item) ? 3 : 1))
+
+  while (pool.length) {
+    let targetCol = 0
+    for (let c = 1; c < cols; c += 1) {
+      if (heights[c]! < heights[targetCol]!) targetCol = c
     }
-    row += 1
+    const prevItem = columns[targetCol]!.at(-1)
+    let pickIndex = 0
+    if (prevItem !== undefined) {
+      const wantImage = !hasImage(prevItem)
+      const altIndex = pool.findIndex((item) => hasImage(item) === wantImage)
+      if (altIndex >= 0 && altIndex <= cols) pickIndex = altIndex
+    }
+    const [chosen] = pool.splice(pickIndex, 1)
+    if (chosen === undefined) break
+    columns[targetCol]!.push(chosen)
+    heights[targetCol]! += Math.max(1, heightOf(chosen))
   }
   return columns
 }

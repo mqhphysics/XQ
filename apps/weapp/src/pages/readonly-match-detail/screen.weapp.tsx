@@ -1,6 +1,5 @@
 import { NativeSocialInput } from '../../components/native-social/input.weapp'
 import { nativeWriteEnabled } from '../../features/native-social/config.weapp'
-import { knockoutRoundLabel } from '@xiaoqiu/contracts'
 import {
   readNativeDraft,
   saveNativeDraft,
@@ -15,10 +14,18 @@ import {
 } from '../../components/native-navigation/content-pager.weapp'
 import { Button, Image, Text, Video, View } from '@tarojs/components'
 import Taro, { getCurrentInstance, useDidShow } from '@tarojs/taro'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react'
 import { PublicShell } from '../../components/public-shell'
 import { DataState } from '../../components/public-ui'
-import { MatchStatus, TeamCrest, UserAvatar } from '../../components/product-ui'
+import { TeamCrest, UserAvatar } from '../../components/product-ui'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeGoalClip } from '../../features/managed-media/goal-clip.weapp'
 import { prepareMatchGif } from '../../features/managed-media/gif-cache.weapp'
@@ -49,6 +56,7 @@ import { NativeLineups } from '../../components/native-ui/match-lineups.weapp'
 import { NativeMatchIcon } from '../../features/readonly-match/match-icons.weapp'
 import { NativeMatchCheckin } from '../../features/readonly-match/checkin.weapp'
 import { NativeMatchClock } from '../../features/readonly-match/clock.weapp'
+import { resolveMatchStatusBadge } from '../../features/readonly-match/live-status.logic'
 import { isGoalEventType } from '../../features/readonly-match/match-bulletin.logic'
 import { knockoutMatchTime } from '../data-center/knockout-display.logic'
 import './index.weapp.scss'
@@ -60,6 +68,7 @@ import {
 } from '../../features/native-navigation/index.weapp'
 import { nativeTechnicalUrl } from '../../features/native-navigation/technical-route.logic.weapp'
 import { NativeTechnicalEntry } from '../../features/technical-statistics/entry.weapp'
+import { nativeFocusLabel } from '../index/home-display.logic.weapp'
 
 type State =
   | { phase: 'loading' }
@@ -71,6 +80,7 @@ export default function NativeMatchScreen({
 }: { matchId?: string | undefined; technical?: boolean } = {}) {
   const matchId = suppliedMatch || getCurrentInstance().router?.params.matchId || ''
   const technical = suppliedTechnical || getCurrentInstance().router?.params.technical === '1'
+  const openReport = getCurrentInstance().router?.params.openReport === '1'
   const [technicalError, setTechnicalError] = useState('')
   const openTechnical = useCallback(async () => {
     if (!matchId) {
@@ -130,7 +140,7 @@ export default function NativeMatchScreen({
   useEffect(refreshVisible, [active, technical, load])
   useNativeRefreshTask(async () => {
     if (!technical) await load()
-  })
+  }, true)
   useEffect(() => {
     if (!technical) void load()
     return () => {
@@ -157,7 +167,7 @@ export default function NativeMatchScreen({
             matchId={state.match.id}
             tournamentId={state.match.tournamentId}
             match={state.match}
-            onUpdated={(match) => setState({ phase: 'ready', match })}
+            autoOpenReport={openReport}
           />
         ) : undefined
       }
@@ -192,40 +202,80 @@ export default function NativeMatchScreen({
   )
 }
 
-function NativeMatchContent({
+export interface MatchDetailGuideAdapter {
+  clockButtonId?: string
+  onClockDialogChange?: (open: boolean) => void
+  clockHandlers: NonNullable<ComponentProps<typeof NativeMatchClock>['guideHandlers']>
+}
+
+export function NativeMatchContent({
   match,
   onUpdated,
   onRefresh,
+  guide,
 }: {
   match: MatchExperienceResponse
   onUpdated: (match: MatchExperienceResponse) => void
   onRefresh: () => Promise<void>
+  guide?: MatchDetailGuideAdapter
 }) {
+  const guideMode = Boolean(guide)
+  const defaultTab: 'events' | 'lineups' | 'ratings' =
+    match.status === 'LIVE' || match.events.length > 0 ? 'events' : 'ratings'
   const [tab, setTab] = useNativeRouteState<'events' | 'lineups' | 'ratings'>(
     'match-tab',
-    'ratings',
+    defaultTab,
   )
+  const [liveClock, setLiveClock] = useState(match.clock ?? null)
+  useEffect(() => {
+    setLiveClock(match.clock ?? null)
+  }, [match.id, match.clock])
+  const effectiveStatus =
+    liveClock &&
+    match.status === 'SCHEDULED' &&
+    ['FIRST_HALF', 'HALF_TIME', 'SECOND_HALF', 'PENALTY_SHOOTOUT'].includes(liveClock.phase)
+      ? 'LIVE'
+      : liveClock?.phase === 'FINISHED' && match.status === 'LIVE'
+        ? 'FINISHED'
+        : match.status
+  const statusBadge = resolveMatchStatusBadge({
+    status: effectiveStatus,
+    livePhase: liveClock?.livePhase ?? match.livePhase,
+  })
   const scored = match.homeScore !== null && match.awayScore !== null
   return (
     <View className="native-match-detail">
       <View className="native-match-hero">
         <View className="native-match-meta">
           <Text className="native-match-meta__phase">
-            {match.stageName || '赛事'} ·{' '}
-            {knockoutRoundLabel(match) || match.roundName || match.title}
+            {nativeFocusLabel(
+              {
+                ...match,
+                focusCupName:
+                  match.cupName || match.title.match(/[\u4e00-\u9fa5]{2,6}杯/)?.[0] || '',
+              },
+              match.tournamentName || '',
+            )}
           </Text>
+          <View className="native-match-meta__status-wrap">
+            <View className={`native-match__status-pill native-match__status-pill--${statusBadge.tone}`}>
+              {statusBadge.blinking && <View className="native-live-dot" />}
+              <Text>{statusBadge.label}</Text>
+            </View>
+          </View>
           <Text className="native-match-meta__venue">{match.venue?.name || '场地待定'}</Text>
-          <MatchStatus status={match.status} />
         </View>
         <View className="native-match-scoreboard">
-          <TeamSide team={match.homeTeam} tournamentId={match.tournamentId} />
+          <TeamSide team={match.homeTeam} tournamentId={match.tournamentId} interactive={!guideMode} />
           <View className="native-match-result">
             <Text>
               {scored
                 ? `${match.homeScore} : ${match.awayScore}`
-                : match.scheduledStartAt
-                  ? formatTime(match.scheduledStartAt)
-                  : '待定'}
+                : match.status === 'FINISHED'
+                  ? '— : —'
+                  : match.scheduledStartAt
+                    ? formatTime(match.scheduledStartAt)
+                    : '待定'}
             </Text>
             {(match.homePenaltyScore !== null || match.awayPenaltyScore !== null) && (
               <Text className="native-match-penalty">
@@ -233,24 +283,40 @@ function NativeMatchContent({
               </Text>
             )}
           </View>
-          <TeamSide team={match.awayTeam} tournamentId={match.tournamentId} />
+          <TeamSide team={match.awayTeam} tournamentId={match.tournamentId} interactive={!guideMode} />
         </View>
         <Text className="native-match-kickoff">{knockoutMatchTime(match.scheduledStartAt)}</Text>
         <NativeMatchClock
           matchId={match.id}
           initial={match.clock}
+          allowStart={guideMode || Boolean(readSession())}
+          allowLiveControls={guideMode || Boolean(readSession())}
+          controlButtonId={guide?.clockButtonId}
+          onDialogOpenChange={guide?.onClockDialogChange}
+          guideHandlers={guide?.clockHandlers}
           onChanged={(clock) => {
-            const running = ['FIRST_HALF', 'HALF_TIME', 'SECOND_HALF', 'FINISHED'].includes(
-              clock.phase,
-            )
+            setLiveClock(clock)
+            const running = [
+              'FIRST_HALF',
+              'HALF_TIME',
+              'SECOND_HALF',
+              'PENALTY_SHOOTOUT',
+              'FINISHED',
+            ].includes(clock.phase)
             if (
-              (match.status === 'SCHEDULED' && running) ||
-              (match.status === 'LIVE' && clock.phase === 'FINISHED')
+              !guideMode &&
+              ((match.status === 'SCHEDULED' && running) ||
+                (match.status === 'LIVE' && (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
             )
               void onRefresh()
           }}
         />
         {match.statusReason && <Text className="native-match-reason">{match.statusReason}</Text>}
+        {match.status === 'FINISHED' && match.resultStatus === 'LIVE_PREVIEW' && (
+          <Text className="native-match-reason">
+            当前为赛中暂存比分，待确认最终赛果后计入榜单与晋级
+          </Text>
+        )}
       </View>
       <View className="native-match-tabs" role="tablist">
         {(
@@ -274,21 +340,29 @@ function NativeMatchContent({
         index={['ratings', 'events', 'lineups'].indexOf(tab)}
         onSelect={(index) => setTab((['ratings', 'events', 'lineups'] as const)[index]!)}
         pages={[
-          <NativeRatings match={match} onUpdated={onUpdated} />,
-          <NativeEvents match={match} active={tab === 'events'} />,
+          <NativeRatings match={match} onUpdated={onUpdated} guideMode={guideMode} />,
+          <NativeEvents match={match} active={tab === 'events'} guideMode={guideMode} />,
           <NativeLineups match={match} />,
         ]}
       />
     </View>
   )
 }
-function TeamSide({ team, tournamentId }: { team: TeamSummary | null; tournamentId: string }) {
+function TeamSide({
+  team,
+  tournamentId,
+  interactive = true,
+}: {
+  team: TeamSummary | null
+  tournamentId: string
+  interactive?: boolean
+}) {
   return (
     <Button
       className="native-match-team"
       disabled={!team}
       onClick={() => {
-        if (team) void openTeam(team.id, tournamentId)
+        if (team && interactive) void openTeam(team.id, tournamentId)
       }}
     >
       <TeamCrest team={team} size="large" interactive={false} />
@@ -298,14 +372,22 @@ function TeamSide({ team, tournamentId }: { team: TeamSummary | null; tournament
 }
 
 type Playing = { source: string; title: string; video: boolean } | null
-function NativeEvents({ match, active }: { match: MatchExperienceResponse; active: boolean }) {
+function NativeEvents({
+  match,
+  active,
+  guideMode = false,
+}: {
+  match: MatchExperienceResponse
+  active: boolean
+  guideMode?: boolean
+}) {
   const [media, setMedia] = useState<MediaAsset[]>([]),
     [error, setError] = useState(''),
     [playing, setPlaying] = useState<Playing>(null)
   const rows = useMemo(() => nativeTimeline(match), [match])
   const load = useCallback(() => {
     setError('')
-    if (!match.events.length || !readSession()) {
+    if (guideMode || !match.events.length || !readSession()) {
       setMedia([])
       return
     }
@@ -353,7 +435,64 @@ function NativeEvents({ match, active }: { match: MatchExperienceResponse; activ
           {error}
         </Button>
       )}
-      {!match.events.length && <Text className="native-match-empty">比赛事件尚未公布</Text>}
+      {match.penaltyShootout &&
+        (match.penaltyShootout.kicks.length > 0 ||
+          (match.homePenaltyScore !== null && match.awayPenaltyScore !== null)) && (
+          <View className="native-match-shootout">
+            <View className="native-match-shootout__head">
+              <Text className="native-match-shootout__title">点球大战</Text>
+              <Text className="native-match-shootout__score">
+                {match.homeTeam?.shortName || match.homeTeam?.name || '主队'}{' '}
+                {match.homePenaltyScore ?? 0} : {match.awayPenaltyScore ?? 0}{' '}
+                {match.awayTeam?.shortName || match.awayTeam?.name || '客队'}
+              </Text>
+            </View>
+            {match.penaltyShootout.kicks.length > 0 && (
+              <View className="native-match-shootout__rows">
+                {(['HOME', 'AWAY'] as const).map((side) => {
+                  const sideKicks = match.penaltyShootout!.kicks.filter((k) => k.side === side)
+                  const teamLabel =
+                    side === 'HOME'
+                      ? match.homeTeam?.shortName || match.homeTeam?.name || '主队'
+                      : match.awayTeam?.shortName || match.awayTeam?.name || '客队'
+                  return (
+                    <View className="native-match-shootout__row" key={side}>
+                      <Text className="native-match-shootout__team">{teamLabel}</Text>
+                      <View className="native-match-shootout__kicks">
+                        {Array.from({ length: match.penaltyShootout!.rounds }, (_, idx) => {
+                          const round = idx + 1
+                          const kick = sideKicks.find((k) => k.round === round)
+                          return (
+                            <View className="native-match-shootout__kick" key={round}>
+                              <Text
+                                className={`native-match-shootout__dot${kick?.outcome === 'SCORED' ? ' is-scored' : kick?.outcome === 'MISSED' ? ' is-missed' : ''}`}
+                              >
+                                {kick?.outcome === 'SCORED'
+                                  ? '✓'
+                                  : kick?.outcome === 'MISSED'
+                                    ? '×'
+                                    : `${round}`}
+                              </Text>
+                              {kick?.player && (
+                                <Text className="native-match-shootout__player">
+                                  {kick.player.shirtNumber ? `#${kick.player.shirtNumber}` : ''}
+                                  {kick.player.displayName}
+                                </Text>
+                              )}
+                            </View>
+                          )
+                        })}
+                      </View>
+                    </View>
+                  )
+                })}
+              </View>
+            )}
+          </View>
+        )}
+      {!match.events.length && !match.penaltyShootout?.kicks.length && (
+        <Text className="native-match-empty">比赛事件尚未公布</Text>
+      )}
       {match.events.length > 0 && (
         <View className="native-match-timeline">
           {rows.map((row) => {
@@ -381,8 +520,14 @@ function NativeEvents({ match, active }: { match: MatchExperienceResponse; activ
                             related
                             icon="ON"
                             tournamentId={match.tournamentId}
+                            interactive={!guideMode}
                           />
-                          <EventPerson event={event} icon="OFF" tournamentId={match.tournamentId} />
+                          <EventPerson
+                            event={event}
+                            icon="OFF"
+                            tournamentId={match.tournamentId}
+                            interactive={!guideMode}
+                          />
                         </>
                       ) : (
                         <>
@@ -390,6 +535,7 @@ function NativeEvents({ match, active }: { match: MatchExperienceResponse; activ
                             event={event}
                             icon={event.type}
                             tournamentId={match.tournamentId}
+                            interactive={!guideMode}
                           />
                           {event.relatedPlayer && event.type === 'GOAL' && (
                             <EventPerson
@@ -397,6 +543,7 @@ function NativeEvents({ match, active }: { match: MatchExperienceResponse; activ
                               related
                               icon="ASSIST"
                               tournamentId={match.tournamentId}
+                              interactive={!guideMode}
                             />
                           )}
                         </>
@@ -509,11 +656,13 @@ function EventPerson({
   related = false,
   icon,
   tournamentId,
+  interactive = true,
 }: {
   event: NativeMatchEvent
   related?: boolean
   icon?: string
   tournamentId: string
+  interactive?: boolean
 }) {
   const player = related ? event.relatedPlayer : event.player
   return (
@@ -521,7 +670,7 @@ function EventPerson({
       className={`native-event-person${icon === 'OFF' || icon === 'ASSIST' ? ' is-muted' : ''}`}
       disabled={!player}
       onClick={() => {
-        if (player) void openPlayer(player.id, tournamentId)
+        if (player && interactive) void openPlayer(player.id, tournamentId)
       }}
     >
       <Text>
@@ -535,9 +684,11 @@ function EventPerson({
 function NativeRatings({
   match,
   onUpdated,
+  guideMode = false,
 }: {
   match: MatchExperienceResponse
   onUpdated: (match: MatchExperienceResponse) => void
+  guideMode?: boolean
 }) {
   const [rating, setRating] = useState(0),
     [busy, setBusy] = useState(false),
@@ -545,23 +696,36 @@ function NativeRatings({
   const saved = match.reviews.viewerReview?.rating || 0
   const finished = ['FINISHED', 'CONFIRMED'].includes(match.status)
   const scope = `match-comment:${match.id}`
-  const [body, setBody] = useState(() => readNativeDraft(scope, ''))
+  const [body, setBody] = useState(() => (guideMode ? '' : readNativeDraft(scope, '')))
   const lock = useRef(false)
-  const commentsEnabled = nativeWriteEnabled('matchComments')
+  const commentsEnabled = !guideMode && nativeWriteEnabled('matchComments')
   useEffect(() => {
     measureNativeContent()
   }, [error])
   const changeBody = (text: string) => {
     setBody(text)
-    saveNativeDraft(scope, text)
+    if (!guideMode) saveNativeDraft(scope, text)
   }
   const clearBody = () => {
     setBody('')
-    clearNativeDraft(scope)
+    if (!guideMode) clearNativeDraft(scope)
   }
   useNativeLeaveProtection(commentsEnabled && Boolean(body.trim()), busy, clearBody, true)
   const submit = async () => {
     if (!rating || busy || lock.current || saved || !finished) return
+    if (guideMode) {
+      onUpdated({
+        ...match,
+        reviews: {
+          ...match.reviews,
+          averageRating: rating,
+          ratingCount: match.reviews.ratingCount + 1,
+          viewerReview: { rating, body: null },
+        },
+      })
+      void Taro.showToast({ title: '引导内评分仅作本地体验', icon: 'none' })
+      return
+    }
     if (!readSession()) {
       void Taro.showToast({ title: '登录后可以评分', icon: 'none' })
       return

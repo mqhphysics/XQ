@@ -53,7 +53,7 @@ test('unscored focus games show kickoff date and time on the league clock, while
   assert.equal(nativeFocusValue(match('draw', { homeScore: 0, awayScore: 0 })), '0 : 0')
   assert.equal(nativeFocusValue(match('unknown', { scheduledStartAt: null })), '待定')
 })
-test('focus captions keep the compact group or knockout round without tournament years', () => {
+test('focus captions keep the cup name and compact group or knockout round without gender prefix or year', () => {
   assert.equal(nativeFocusLabel(match('semi')), '半决赛')
   assert.equal(
     nativeFocusLabel(
@@ -63,11 +63,11 @@ test('focus captions keep the compact group or knockout round without tournament
         groupName: 'B组',
       }),
     ),
-    '男足 · B组第3轮',
+    '新生杯 · B组第3轮',
   )
 })
 
-test('focus captions show only the gender and round, without cup name or brackets', () => {
+test('focus captions show cup name and round without 男足/女足 prefix or brackets', () => {
   assert.equal(
     nativeFocusLabel({
       ...match('group', {
@@ -78,15 +78,15 @@ test('focus captions show only the gender and round, without cup name or bracket
       focusCupName: '新生杯',
       focusGender: 'MALE',
     }),
-    '男足 · B组第3轮',
+    '新生杯 · B组第3轮',
   )
   assert.equal(
     nativeFocusLabel({
       ...match('final', { title: '女足决赛', roundName: '决赛' }),
-      focusCupName: '新生杯',
+      focusCupName: '计科杯',
       focusGender: 'FEMALE',
     }),
-    '女足 · 决赛',
+    '计科杯 · 决赛',
   )
 })
 test('focus always uses at most two real games and fills a completed tournament without duplicates', () => {
@@ -190,7 +190,7 @@ test('after every game ends the mens and womens finals remain, excluding semi an
     nativeFocusMatches(rows).map((m) => m.id),
     ['men', 'women'],
   )
-  assert.equal(nativeFocusLabel(rows[0]!), '男足 · 决赛')
+  assert.equal(nativeFocusLabel(rows[0]!), '决赛')
   assert.equal(nativeFocusValue(match('no-score', { status: 'FINISHED' })), '待补比分')
 })
 test('counterpart focus schedules stay in the selected cup and season', () => {

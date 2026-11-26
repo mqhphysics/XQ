@@ -1,4 +1,5 @@
 import Taro from '@tarojs/taro'
+import { uploadDataUrlIfNeeded } from '../native-social/image-transfer.weapp'
 import { createClientActionId, request, resolveMediaUrl } from '../product/product.repository'
 import { readSession } from '../product/session'
 import type { MediaAsset } from './repository.h5'
@@ -46,8 +47,23 @@ export async function preparePlayerPortrait(playerId: string) {
     dataUrl: `data:${mime};base64,${base64}`,
   }
 }
-export const submitPlayerPortrait = (input: Awaited<ReturnType<typeof preparePlayerPortrait>>) =>
-  request<MediaAsset>('/media-assets', { method: 'POST', data: input })
+export const submitPlayerPortrait = async (
+  input: Awaited<ReturnType<typeof preparePlayerPortrait>>,
+) => {
+  const transferred = await uploadDataUrlIfNeeded(input.dataUrl)
+  return request<MediaAsset>('/media-assets', {
+    method: 'POST',
+    timeout: 15000,
+    data: {
+      purpose: input.purpose,
+      targetId: input.targetId,
+      clientSubmissionId: input.clientSubmissionId,
+      ...(transferred.imageUploadId
+        ? { imageUploadId: transferred.imageUploadId }
+        : { dataUrl: input.dataUrl }),
+    },
+  })
+}
 export async function ownMediaImage(path: string): Promise<string> {
   const session = readSession()
   if (!session) throw new Error('请先登录账号')

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { tintLeafGif } from './team-leaf-tint.weapp.ts'
-import { leafAnimationBase64, leafStillBase64 } from './team-leaf-frames.weapp.ts'
 
 test('team recoloring preserves GIF timing, transparency and compressed pixels', () => {
   const gif = Uint8Array.from(
@@ -14,8 +14,8 @@ test('team recoloring preserves GIF timing, transparency and compressed pixels',
   assert.notDeepEqual(gif, tinted)
 })
 test('every generated animation and still frame can take the real team palette', () => {
-  for (const source of [leafAnimationBase64, leafStillBase64]) {
-    const gif = Uint8Array.from(Buffer.from(source, 'base64'))
+  for (const name of ['team-leaf-anim-v1.gif', 'team-leaf-still-v1.gif']) {
+    const gif = Uint8Array.from(readFileSync(new URL(`../../../../api/default-media/${name}`, import.meta.url)))
     const tinted = tintLeafGif(gif, '#e53233')
     assert.equal(tinted.length, gif.length)
     assert.equal(tinted[tinted.length - 1], 59)

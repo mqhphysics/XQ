@@ -30,16 +30,17 @@ vm.runInNewContext(source, {
   },
 })
 const render = module.exports.default
-test('message root and legacy private link share the same single inbox home', () => {
+test('message root retains inbox home and DM/directory parameters open direct messaging', () => {
   assert.equal(render({}).type.name, 'MessageHome')
   assert.equal(render({ private: '1' }).type.name, 'MessageHome')
+  assert.equal(render({ conversationId: 'conversation' }).type, 'DirectMessages')
+  assert.equal(render({ userId: 'official-user' }).type, 'DirectMessages')
+  assert.equal(render({ new: '1' }).type, 'DirectMessages')
 })
-test('reply and mention links still open notifications, and old private links open system messages', () => {
+test('reply, mention and settings links route to notifications or settings', () => {
   const replies = render({ category: 'mentions' })
   assert.equal(replies.type, 'Notifications')
   assert.equal(replies.props.category, 'replies')
-  assert.equal(render({ conversationId: 'conversation' }).props.category, 'system')
-  assert.equal(render({ new: '1' }).props.category, 'system')
   assert.equal(render({ category: 'settings' }).type, 'Settings')
 })
 test('old notification detail URLs retain precedence and do not fall into the private list', () => {

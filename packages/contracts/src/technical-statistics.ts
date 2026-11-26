@@ -6,6 +6,7 @@ export const TECHNICAL_METRICS = [
   'FOUL',
   'CHANCE',
   'CORNER',
+  'AERIAL',
 ] as const
 export type TechnicalMetric = (typeof TECHNICAL_METRICS)[number]
 export const TECHNICAL_TOTAL_KEYS = [
@@ -25,6 +26,8 @@ export const TECHNICAL_TOTAL_KEYS = [
   'chancesCreated',
   'chancesMissed',
   'corners',
+  'aerialSuccess',
+  'aerialFailure',
 ] as const
 export type TechnicalTotals = Record<(typeof TECHNICAL_TOTAL_KEYS)[number], number>
 export type TechnicalOutcome =
@@ -163,7 +166,14 @@ function fold(active: Active[]) {
       else if (op.metric === 'CHANCE')
         totals[op.outcome === 'SUCCESS' ? 'chancesCreated' : 'chancesMissed']++
       else {
-        const prefix = op.metric === 'PASS' ? 'pass' : op.metric === 'TACKLE' ? 'tackle' : 'dribble'
+        const prefix =
+          op.metric === 'PASS'
+            ? 'pass'
+            : op.metric === 'TACKLE'
+              ? 'tackle'
+              : op.metric === 'AERIAL'
+                ? 'aerial'
+                : 'dribble'
         const key = (prefix +
           (op.outcome === 'SUCCESS' ? 'Success' : 'Failure')) as keyof TechnicalTotals
         totals[key]++
@@ -202,7 +212,15 @@ export function technicalState(operations: readonly TechnicalOperation[]) {
       if (!shot || state.goals.has(shot.id)) throw Error('请先记录这次射门，不能重复标记进球')
       active.push(op)
     } else {
-      const normalized = { ...op, totals: { ...op.totals, corners: op.totals.corners ?? 0 } }
+      const normalized = {
+        ...op,
+        totals: {
+          ...op.totals,
+          corners: op.totals.corners ?? 0,
+          aerialSuccess: op.totals.aerialSuccess ?? 0,
+          aerialFailure: op.totals.aerialFailure ?? 0,
+        },
+      }
       if (op.playerId && normalized.totals.corners) throw Error('角球按球队记录，请选择全队')
       validateTotals(normalized.totals)
       active.push(normalized)
@@ -238,7 +256,9 @@ export function technicalSummary(
                 ? totals.shotsOnTarget
                 : metric === 'CORNER'
                   ? totals.corners
-                  : totals.fouls
+                  : metric === 'AERIAL'
+                    ? totals.aerialSuccess
+                    : totals.fouls
     const failure =
       metric === 'PASS'
         ? totals.passFailure
@@ -248,9 +268,11 @@ export function technicalSummary(
             ? totals.dribbleFailure
             : metric === 'CHANCE'
               ? totals.chancesMissed
-              : metric === 'SHOT'
-                ? totals.shotsOffTarget
-                : 0
+              : metric === 'AERIAL'
+                ? totals.aerialFailure
+                : metric === 'SHOT'
+                  ? totals.shotsOffTarget
+                  : 0
     return {
       metric,
       total: success + failure + (metric === 'SHOT' ? totals.unclassifiedShots : 0),
@@ -277,5 +299,13 @@ export function technicalV3Required(operations: readonly TechnicalOperation[]) {
     (op) =>
       (op.kind === 'COUNT' && op.metric === 'CORNER') ||
       (op.kind === 'SET_TOTALS' && (op.totals.corners ?? 0) > 0),
+  )
+}
+export function technicalV4Required(operations: readonly TechnicalOperation[]) {
+  return operations.some(
+    (op) =>
+      (op.kind === 'COUNT' && op.metric === 'AERIAL') ||
+      (op.kind === 'SET_TOTALS' &&
+        ((op.totals.aerialSuccess ?? 0) > 0 || (op.totals.aerialFailure ?? 0) > 0)),
   )
 }

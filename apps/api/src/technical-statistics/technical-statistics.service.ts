@@ -4,6 +4,7 @@ import {
   technicalState,
   technicalV2Required,
   technicalV3Required,
+  technicalV4Required,
   TECHNICAL_TOTAL_KEYS,
   type TechnicalTotals,
   type TechnicalOperation,
@@ -270,6 +271,11 @@ export class TechnicalStatisticsService {
       technicalV3Required((record?.operations || []) as TechnicalOperation[])
     )
       throw failure(409, '这场包含角球记录，请更新到0.9.0或更新版本后查看')
+    if (
+      schemaVersion < 4 &&
+      technicalV4Required((record?.operations || []) as TechnicalOperation[])
+    )
+      throw failure(409, '这场包含争顶记录，请更新到0.9.9或更新版本后查看')
     return this.response(context, record, reason)
   }
   async record(
@@ -297,6 +303,8 @@ export class TechnicalStatisticsService {
           throw failure(409, '这场已有新版技术记录，请更新小程序后继续')
         if ((body.schemaVersion ?? 1) < 3 && technicalV3Required(operations))
           throw failure(409, '这场包含角球记录，请更新到0.9.0或更新版本后继续')
+        if ((body.schemaVersion ?? 1) < 4 && technicalV4Required(operations))
+          throw failure(409, '这场包含争顶记录，请更新到0.9.9或更新版本后继续')
         const known = new Map(operations.map((op) => [op.id, op]))
         const append: TechnicalOperation[] = []
         for (const item of body.operations) {
@@ -305,6 +313,8 @@ export class TechnicalStatisticsService {
             throw failure(409, '请更新小程序后使用新版技术记录')
           if ((body.schemaVersion ?? 1) < 3 && technicalV3Required([operation]))
             throw failure(409, '请更新到0.9.0或更新版本后记录角球')
+          if ((body.schemaVersion ?? 1) < 4 && technicalV4Required([operation]))
+            throw failure(409, '请更新到0.9.9或更新版本后记录争顶')
           const existing = known.get(operation.id)
           if (existing) {
             if (
@@ -404,7 +414,9 @@ function normalize(op: TechnicalOperationDto): TechnicalOperation {
       totals: Object.fromEntries(
         TECHNICAL_TOTAL_KEYS.map((key) => [
           key,
-          key === 'corners' ? (op.totals!.corners ?? 0) : op.totals![key],
+          key === 'corners' || key === 'aerialSuccess' || key === 'aerialFailure'
+            ? (op.totals![key] ?? 0)
+            : op.totals![key],
         ]),
       ) as TechnicalTotals,
       ...(op.reason?.trim() ? { reason: op.reason.trim() } : {}),

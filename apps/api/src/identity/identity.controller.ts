@@ -14,11 +14,12 @@ import { randomUUID } from 'node:crypto'
 import { AuthorizeInApplicationService } from '../auth/application-authorization'
 import type { RequestWithId } from '../common/request-context'
 import {
+  ConfirmIdentityDto,
+  HandoverIdentityApplicationDto,
   IdentityApplicationDto,
   IdentityRecordDto,
   IdentityReviewDto,
   RevokeIdentityRecordDto,
-  ConfirmIdentityDto,
   VerifyIdentityUserDto,
 } from './identity.dto'
 import { IdentityService } from './identity.service'
@@ -45,6 +46,19 @@ export class IdentityController {
     @Req() request: RequestWithId,
   ) {
     return this.service.apply(authorization, body, key, request.requestId ?? randomUUID())
+  }
+
+  @Post('me/identity/applications/:id/handover')
+  @ApiBody({ type: HandoverIdentityApplicationDto })
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  handover(
+    @Headers('authorization') authorization: string | undefined,
+    @Headers('idempotency-key') key: string | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: HandoverIdentityApplicationDto,
+    @Req() request: RequestWithId,
+  ) {
+    return this.service.handover(authorization, id, body, key, request.requestId ?? randomUUID())
   }
 
   @Post('me/identity/confirm')

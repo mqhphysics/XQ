@@ -1,10 +1,17 @@
 .native-match-clock {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 18px;
+  gap: 12px;
   margin: 14px 0;
   color: #45664e;
+}
+.native-match-clock__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
 }
 .native-match-clock__copy {
   min-width: 0;
@@ -12,8 +19,8 @@
 .native-match-clock__main {
   display: flex;
   justify-content: center;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
   font-size: 26px;
   line-height: 1.35;
 }
@@ -28,6 +35,134 @@
   color: #9a7251;
   font-size: 22px;
   text-align: center;
+}
+.native-match-clock__stream-link.native-match-clock__stream-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(185, 56, 41, 0.45);
+  background: #e12d39;
+  color: #ffffff;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.native-match-clock__timer {
+  font-size: 30px;
+  font-weight: 750;
+  color: #2c4c35;
+  font-variant-numeric: tabular-nums;
+}
+.native-match-clock__stream-link::after,
+.native-match-clock__phase-btn::after,
+.native-match-clock__stream-edit::after,
+.native-match-clock__reset-btn::after {
+  border: 0;
+}
+.native-match-clock__modal {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.native-match-clock__modal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.native-match-clock__modal-label {
+  font-size: 25px;
+  font-weight: 750;
+  color: #214e34;
+}
+.native-match-clock__time-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.native-match-clock__time-row > picker {
+  flex: 1;
+  min-width: 0;
+}
+.native-match-clock__time-row .native-select {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  box-sizing: border-box;
+}
+.native-match-clock__time-row > button {
+  flex: none;
+  margin: 0;
+}
+.native-match-clock__modal-danger {
+  padding-top: 10px;
+  border-top: 2px solid #ebefe5;
+}
+.native-match-clock__reset-btn.native-match-clock__reset-btn {
+  margin: 0;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: #fdf0ee;
+  color: #b93829;
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.native-match-clock__controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.native-match-clock__phases {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+.native-match-clock__phase-btn.native-match-clock__phase-btn {
+  margin: 0;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1.5px solid #cfd9cc;
+  background: #f6f9f4;
+  color: #3e5b46;
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.native-match-clock__phase-btn.is-active {
+  border-color: #2f6041;
+  background: #2f6041;
+  color: #ffffff;
+}
+.native-match-clock__stream-edit.native-match-clock__stream-edit {
+  margin: 0;
+  padding: 10px 20px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(20, 83, 45, 0.24);
+  background: #eef5ef;
+  color: #265638;
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.native-match-clock__stream-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.native-match-clock__stream-actions {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+}
+.native-match-clock__stream-actions > button {
+  flex: 1;
 }
 .native-match-clock__start.native-match-clock__start {
   display: flex;

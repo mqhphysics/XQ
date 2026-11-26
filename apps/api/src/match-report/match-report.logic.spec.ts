@@ -208,6 +208,58 @@ test('点球和普通进球分开，淘汰赛平局需有效决胜结果', () =>
     validateReportFields({ ...draw, homePenaltyScore: '5', awayPenaltyScore: '4' }, context, true),
   )
 })
+test('点球大战明细校验轮次、名单归属与总分一致性', () => {
+  const knockout = { ...context, isKnockout: true }
+  const base = fields({
+    homeScore: '1',
+    awayScore: '1',
+    homePenaltyScore: '3',
+    awayPenaltyScore: '2',
+    events: [
+      fields().events[0]!,
+      { ...fields().events[0]!, clientEventId: 'away-1', side: 'AWAY', playerId: 'away-1', relatedPlayerId: '' },
+    ],
+  })
+  assert.doesNotThrow(() =>
+    validateReportFields(
+      {
+        ...base,
+        penaltyRounds: 6,
+        penaltyKicks: [
+          { round: 1, side: 'HOME', outcome: 'SCORED', playerId: 'home-1' },
+          { round: 1, side: 'AWAY', outcome: 'MISSED', playerId: 'away-1' },
+        ],
+      },
+      knockout,
+      true,
+    ),
+  )
+  assert.throws(() =>
+    validateReportFields(
+      {
+        ...base,
+        penaltyKicks: [{ round: 1, side: 'HOME', outcome: 'SCORED', playerId: 'away-1' }],
+      },
+      knockout,
+      true,
+    ),
+  )
+  assert.throws(() =>
+    validateReportFields(
+      {
+        ...base,
+        homePenaltyScore: '1',
+        awayPenaltyScore: '2',
+        penaltyKicks: [
+          { round: 1, side: 'HOME', outcome: 'SCORED', playerId: 'home-1' },
+          { round: 2, side: 'HOME', outcome: 'SCORED', playerId: 'home-2' },
+        ],
+      },
+      knockout,
+      true,
+    ),
+  )
+})
 test('事件数组顺序不影响内容比较，助攻改变会被识别', () => {
   const original = fields()
   const second = { ...original.events[0]!, clientEventId: 'local-event-2', minute: '60' }

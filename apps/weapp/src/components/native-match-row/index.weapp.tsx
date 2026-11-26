@@ -1,10 +1,16 @@
 import { Button, Image, Text, View } from '@tarojs/components'
+import Taro from '@tarojs/taro'
 import { useState } from 'react'
 import type { TeamSummary } from '../../features/product/product.types'
 import { resolveMediaUrl } from '../../features/product/product.repository'
 import { demoCrestUrl } from '../../features/product/demo-media'
 import { openMatch } from '../../features/product/match-navigation'
-import { formatDate, formatTime, matchStatusLabel } from '../../features/product/product.format'
+import { formatDate, formatTime } from '../../features/product/product.format'
+import {
+  canShowMatchStream,
+  resolveMatchStatusBadge,
+  resolveMatchStreamBadgeLabel,
+} from '../../features/readonly-match/live-status.logic'
 import type { NativeMatchRowProps } from './index'
 import { nativeFocusLabel } from '../../pages/index/home-display.logic.weapp'
 import { TbdCrest } from '../tbd-team'
@@ -21,9 +27,7 @@ function Crest({ team }: { team: TeamSummary | null }) {
       onError={() => setFailed(true)}
     />
   ) : (
-    <Text className="native-match__crest native-match__crest--empty">
-      {team?.shortName.slice(0, 1) || '?'}
-    </Text>
+    <TbdCrest className="native-match__crest" size="small" />
   )
 }
 export function NativeMatchRow({
@@ -31,9 +35,47 @@ export function NativeMatchRow({
   onClick,
   showDate = false,
   competitionLabel,
-}: NativeMatchRowProps & { competitionLabel?: string | undefined }) {
+  appearanceLabel,
+  appearanceTeamId,
+}: NativeMatchRowProps) {
   const scored = match.homeScore !== null && match.awayScore !== null
   const penalty = match.homePenaltyScore !== null && match.awayPenaltyScore !== null
+  const statusBadge = resolveMatchStatusBadge(match)
+  const streamVisible = canShowMatchStream(match)
+  const homeMatch =
+    Boolean(appearanceLabel) &&
+    (!appearanceTeamId ||
+      match.homeTeam?.id === appearanceTeamId ||
+      match.awayTeam?.id !== appearanceTeamId)
+  const awayMatch =
+    Boolean(appearanceLabel) &&
+    Boolean(appearanceTeamId) &&
+    match.awayTeam?.id === appearanceTeamId &&
+    match.homeTeam?.id !== appearanceTeamId
+  const compText =
+    competitionLabel ||
+    nativeFocusLabel(
+      {
+        ...match,
+        focusCupName: match.cupName || match.title.match(/[\u4e00-\u9fa5]{2,6}杯/)?.[0] || '',
+      },
+      match.tournamentName || '',
+    )
+  const timeText = match.scheduledStartAt
+    ? `${showDate ? formatDate(match.scheduledStartAt) + ' ' : ''}${formatTime(match.scheduledStartAt)}`
+    : ''
+  const venueText = match.venue?.name || '场地待定'
+  const leftText = compText
+  const rightText = [timeText, venueText].filter(Boolean).join(' · ')
+  const copyStream = (url: string) => {
+    void Taro.setClipboardData?.({ data: url })
+      .then(() => {
+        void Taro.showToast?.({ title: '直播网址已复制', icon: 'none' })
+      })
+      .catch(() => {
+        void Taro.showToast?.({ title: '复制失败，请重试', icon: 'none' })
+      })
+  }
   return (
     <Button
       hoverClass="native-press"
@@ -46,46 +88,70 @@ export function NativeMatchRow({
       <View className="native-match__main">
         <View className="native-match__team">
           <Crest team={match.homeTeam} />
-          <Text>{match.homeTeam?.shortName || match.homeTeam?.name || '待定'}</Text>
+          <View className="native-match__team-copy">
+            <Text className="native-match__team-name">
+              {match.homeTeam?.shortName || match.homeTeam?.name || '待定'}
+            </Text>
+            {homeMatch && appearanceLabel && (
+              <View className="native-match__appearance-tag">
+                <Text>{appearanceLabel}</Text>
+              </View>
+            )}
+          </View>
         </View>
-        <Text className="native-match__score">
-          {scored
-            ? `${match.homeScore} : ${match.awayScore}`
-            : match.scheduledStartAt
-              ? formatTime(match.scheduledStartAt)
-              : '待定'}
-        </Text>
+        <View className="native-match__score-box">
+          <Text className="native-match__score">
+            {scored
+              ? `${match.homeScore} : ${match.awayScore}`
+              : match.status === 'FINISHED'
+                ? '— : —'
+                : match.scheduledStartAt
+                  ? formatTime(match.scheduledStartAt)
+                  : '待定'}
+          </Text>
+          {penalty && (
+            <Text className="native-match__penalty-inline">
+              ({match.homePenaltyScore}:{match.awayPenaltyScore})
+            </Text>
+          )}
+        </View>
         <View className="native-match__team native-match__team--away">
           <Crest team={match.awayTeam} />
-          <Text>{match.awayTeam?.shortName || match.awayTeam?.name || '待定'}</Text>
+          <View className="native-match__team-copy">
+            {awayMatch && appearanceLabel && (
+              <View className="native-match__appearance-tag">
+                <Text>{appearanceLabel}</Text>
+              </View>
+            )}
+            <Text className="native-match__team-name">
+              {match.awayTeam?.shortName || match.awayTeam?.name || '待定'}
+            </Text>
+          </View>
         </View>
       </View>
       <View className="native-match__meta native-match__meta--uniform">
-        <Text>
-          {competitionLabel ||
-            nativeFocusLabel({
-              ...match,
-              focusCupName: match.title.match(/(?:新生|绿茵)杯/)?.[0] || '',
-              focusGender: /女足/.test(match.title)
-                ? 'FEMALE'
-                : /男足/.test(match.title)
-                  ? 'MALE'
-                  : '',
-            })}
-        </Text>
-        <Text className="native-match__venue">{match.venue?.name || '场地待定'}</Text>
-        <Text
-          className={`native-match__status native-match__status--${match.status.toLowerCase()}`}
-        >
-          {showDate ? formatDate(match.scheduledStartAt) + ' ' : ''}
-          {formatTime(match.scheduledStartAt)} · {matchStatusLabel(match.status)}
-        </Text>
+        <Text className="native-match__left">{leftText}</Text>
+        <View className="native-match__center-pills">
+          {streamVisible && match.liveStreamUrl ? (
+            <View
+              className="native-match__stream-pill"
+              onClick={(event) => {
+                event.stopPropagation()
+                copyStream(match.liveStreamUrl!)
+              }}
+            >
+              <View className="native-live-dot native-live-dot--inverse" />
+              <Text>{resolveMatchStreamBadgeLabel(match)}</Text>
+            </View>
+          ) : (
+            <View className={`native-match__status-pill native-match__status-pill--${statusBadge.tone}`}>
+              {statusBadge.blinking && <View className="native-live-dot" />}
+              <Text>{statusBadge.label}</Text>
+            </View>
+          )}
+        </View>
+        <Text className="native-match__venue">{rightText}</Text>
       </View>
-      {penalty && (
-        <Text className="native-match__penalty">
-          点球 {match.homePenaltyScore}:{match.awayPenaltyScore}
-        </Text>
-      )}
     </Button>
   )
 }
