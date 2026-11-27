@@ -49,6 +49,62 @@ interface UploadProgress {
 
 const MAX_RETRIES = 3
 const DEFAULT_ORG_ID = '00000000-0000-4000-8000-000000000001'
+const localPreviewBySheetId = new Map<string, string>()
+
+async function buildLocalPortraitPreview(rawPath: string): Promise<string> {
+  try {
+    const info = await Taro.getImageInfo({ src: rawPath })
+    if (!info.width || !info.height || info.width <= info.height) return rawPath
+    const createCanvas = (
+      Taro as unknown as {
+        createOffscreenCanvas?: (opts: { type: '2d'; width: number; height: number }) => {
+          getContext: (type: '2d') => {
+            translate: (x: number, y: number) => void
+            rotate: (rad: number) => void
+            drawImage: (img: unknown, dx: number, dy: number, dw: number, dh: number) => void
+          } | null
+          createImage: () => {
+            onload: (() => void) | null
+            onerror: (() => void) | null
+            src: string
+          }
+          toDataURL: (type?: string, quality?: number) => string
+        }
+      }
+    ).createOffscreenCanvas
+    const userDataDir = (Taro as unknown as { env?: { USER_DATA_PATH?: string } }).env?.USER_DATA_PATH
+    if (typeof createCanvas !== 'function' || !userDataDir) return rawPath
+    const scale = Math.min(1, 1600 / Math.max(info.width, info.height))
+    const srcW = Math.max(1, Math.round(info.width * scale))
+    const srcH = Math.max(1, Math.round(info.height * scale))
+    const canvas = createCanvas({ type: '2d', width: srcH, height: srcW })
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return rawPath
+    const img = canvas.createImage()
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve()
+      img.onerror = () => reject(new Error('preview decode failed'))
+      img.src = rawPath
+    })
+    ctx.translate(srcH / 2, srcW / 2)
+    ctx.rotate(Math.PI / 2)
+    ctx.drawImage(img, -srcW / 2, -srcH / 2, srcW, srcH)
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88)
+    const comma = dataUrl.indexOf(',')
+    if (comma < 0) return rawPath
+    const outPath = `${userDataDir}/xq_sheet_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`
+    Taro.getFileSystemManager().writeFileSync(outPath, dataUrl.slice(comma + 1), 'base64')
+    return outPath
+  } catch {
+    return rawPath
+  }
+}
+
+function sheetTabLabel(pageLabel: string | null | undefined, index: number): string {
+  const clean = pageLabel?.trim() || ''
+  if (!clean || /^第\d+页$/.test(clean)) return `第${index + 1}页`
+  return clean
+}
 
 class UploadAbortedError extends Error {
   constructor() {
@@ -194,12 +250,20 @@ export function NativeOfficialSheetSection({
   const [recognizing, setRecognizing] = useState(false)
   const [deletingId, setDeletingId] = useState('')
   const [error, setError] = useState('')
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState('')
+  const [, setPreviewTick] = useState(0)
   const busyRef = useRef(false)
   const mountedRef = useRef(true)
   const abortedRef = useRef(false)
   const activeTaskRef = useRef<AbortableTask | null>(null)
+  const syncTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([])
   const itemsCountRef = useRef(0)
   itemsCountRef.current = items.length
+
+  const clearSyncTimers = useCallback(() => {
+    for (const t of syncTimersRef.current) clearTimeout(t)
+    syncTimersRef.current = []
+  }, [])
 
   const abortUpload = () => {
     abortedRef.current = true
@@ -242,9 +306,50 @@ export function NativeOfficialSheetSection({
     if (!guideMode) void loadList()
     return () => {
       mountedRef.current = false
+      clearSyncTimers()
       abortUpload()
     }
-  }, [loadList, guideMode])
+  }, [loadList, guideMode, clearSyncTimers])
+
+  const scheduleOrientationSync = useCallback(
+    (uploadedId: string, uploadedFileName: string) => {
+      if (!uploadedId) return
+      clearSyncTimers()
+      for (const delay of [3500, 8500]) {
+        const timer = setTimeout(() => {
+          if (!mountedRef.current) return
+          void productRequest<{ items: OfficialSheetItem[] }>(
+            `/matches/${encodeURIComponent(matchId)}/official-sheets`,
+            { refresh: true, timeout: 10000 },
+          )
+            .then((res) => {
+              if (!mountedRef.current) return
+              const next = res.items || []
+              setItems(next)
+              const updated = next.find((item) => item.id === uploadedId)
+              if (updated && updated.fileName !== uploadedFileName) {
+                const remoteUrl = resolveMediaUrl(updated.imageUrl)
+                if (remoteUrl) {
+                  void Taro.getImageInfo({ src: remoteUrl })
+                    .then((info) => {
+                      if (!mountedRef.current || !info.path) return
+                      localPreviewBySheetId.set(updated.id, info.path)
+                      setPreviewTick((n) => n + 1)
+                    })
+                    .catch(() => {
+                      localPreviewBySheetId.delete(updated.id)
+                      if (mountedRef.current) setPreviewTick((n) => n + 1)
+                    })
+                }
+              }
+            })
+            .catch(() => {})
+        }, delay)
+        syncTimersRef.current.push(timer)
+      }
+    },
+    [matchId, clearSyncTimers],
+  )
 
   const uploadSingleViaCloudStorage = async (
     filePath: string,
@@ -524,10 +629,16 @@ export function NativeOfficialSheetSection({
           percent: 0,
           label: `正在准备第 ${fileIdx + 1}/${paths.length} 张原图…`,
         })
+        setPendingPreviewUrl(rawPath)
+        const previewPathPromise = buildLocalPortraitPreview(rawPath).then((p) => {
+          if (mountedRef.current) setPendingPreviewUrl(p)
+          return p
+        })
         const { path, mimeType } = await resolveUploadableOriginal(rawPath)
+        const localPreviewPath = await previewPathPromise
         const uploadId = newOfficialSheetUploadId()
         const beforeCount = itemsCountRef.current + fileIdx
-        const pageLabel = paths.length > 1 ? `第${itemsCountRef.current + fileIdx + 1}页` : undefined
+        const pageLabel = `第${itemsCountRef.current + 1}页`
         let completed: { sheet?: OfficialSheetItem | undefined; items: OfficialSheetItem[] } | null = null
 
         try {
@@ -573,8 +684,13 @@ export function NativeOfficialSheetSection({
 
         if (!mountedRef.current) return
         const nextItems = completed.items || []
+        if (completed.sheet?.id) {
+          localPreviewBySheetId.set(completed.sheet.id, localPreviewPath)
+          setSelectedId(completed.sheet.id)
+          scheduleOrientationSync(completed.sheet.id, completed.sheet.fileName)
+        }
+        setPendingPreviewUrl('')
         setItems(nextItems)
-        if (completed.sheet?.id) setSelectedId(completed.sheet.id)
       }
       void Taro.showToast({ title: '四官表原图已保存', icon: 'none' })
     } catch (issue) {
@@ -588,7 +704,10 @@ export function NativeOfficialSheetSection({
       activeTaskRef.current = null
       abortedRef.current = false
       busyRef.current = false
-      if (mountedRef.current) setUploading(null)
+      if (mountedRef.current) {
+        setPendingPreviewUrl('')
+        setUploading(null)
+      }
     }
   }
 
@@ -674,17 +793,22 @@ export function NativeOfficialSheetSection({
     }
   }
 
-  const previewOriginal = (activeUrl: string) => {
-    const urls = items
-      .map((item) => resolveMediaUrl(item.imageUrl))
-      .filter((url): url is string => Boolean(url))
+  const sheetDisplayUrl = (sheet: OfficialSheetItem) =>
+    localPreviewBySheetId.get(sheet.id) ||
+    resolveMediaUrl(sheet.imageUrl) ||
+    resolveMediaUrl(sheet.previewUrl) ||
+    ''
+
+  const previewOriginal = (sheet: OfficialSheetItem) => {
+    const urls = items.map(sheetDisplayUrl).filter(Boolean)
     if (!urls.length) return
-    const current = resolveMediaUrl(activeUrl) || urls[0]!
+    const current = sheetDisplayUrl(sheet) || urls[0]!
     void Taro.previewImage({ urls, current })
   }
 
-  const activeSheet = items.find((i) => i.id === selectedId) ?? items[0] ?? null
-  const activeUrl = activeSheet ? resolveMediaUrl(activeSheet.imageUrl) || resolveMediaUrl(activeSheet.previewUrl) || '' : ''
+  const activeIndex = Math.max(0, items.findIndex((i) => i.id === selectedId))
+  const activeSheet = items[activeIndex] ?? items[0] ?? null
+  const activeUrl = pendingPreviewUrl || (activeSheet ? sheetDisplayUrl(activeSheet) : '')
   const cachedAiSheet = items.find((i) => i.aiStatus === 'PROCESSED' && i.aiResult) ?? null
 
   return (
@@ -718,12 +842,26 @@ export function NativeOfficialSheetSection({
         </View>
       )}
       {error && <Text className="native-error">{error}</Text>}
-      {loading && !items.length && <Text className="native-note">正在读取已传四官表…</Text>}
+      {loading && !items.length && !pendingPreviewUrl && (
+        <Text className="native-note">正在读取已传四官表…</Text>
+      )}
+      {!activeSheet && pendingPreviewUrl && (
+        <View className="native-official-sheet-stage">
+          <View className="native-official-sheet-stage__preview">
+            <Image
+              className="native-official-sheet-stage__img"
+              src={pendingPreviewUrl}
+              mode="aspectFit"
+            />
+            <Text className="native-official-sheet-stage__zoom">本地原图预览（上传保存中…）</Text>
+          </View>
+        </View>
+      )}
       {activeSheet && (
         <View className="native-official-sheet-stage">
           <View
             className="native-official-sheet-stage__preview"
-            onClick={() => previewOriginal(activeSheet.imageUrl)}
+            onClick={() => previewOriginal(activeSheet)}
           >
             {activeUrl && (
               <Image
@@ -736,7 +874,7 @@ export function NativeOfficialSheetSection({
           </View>
           <View className="native-official-sheet-stage__meta">
             <Text className="native-official-sheet-item__sub">
-              {activeSheet.pageLabel || '四官表'} · {activeSheet.width}×{activeSheet.height} ·{' '}
+              {sheetTabLabel(activeSheet.pageLabel, activeIndex)} · {activeSheet.width}×{activeSheet.height} ·{' '}
               {formatOfficialSheetBytes(activeSheet.byteSize)}
             </Text>
             <View className="native-official-sheet-item__foot">
@@ -762,7 +900,7 @@ export function NativeOfficialSheetSection({
                   className={`native-button native-official-sheet-tab${sheet.id === activeSheet.id ? ' is-active' : ''}`}
                   onClick={() => setSelectedId(sheet.id)}
                 >
-                  {sheet.pageLabel || `第${idx + 1}张`}
+                  {sheetTabLabel(sheet.pageLabel, idx)}
                 </Button>
               ))}
             </View>

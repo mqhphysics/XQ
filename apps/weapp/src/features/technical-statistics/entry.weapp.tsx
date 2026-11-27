@@ -18,7 +18,10 @@ import { technicalApi } from './repository.weapp'
 import type { MatchExperienceResponse } from '../product/product.types'
 import type { AccountCapabilities } from '../../../../../packages/contracts/src/product-config'
 import {
+  COMBINED_ONGOING_TOURNAMENT_ID,
   filterReporterMatches,
+  reporterTournamentTag,
+  selectOngoingReporterTournaments,
   sortReporterMatches,
   reporterMatchKind,
   reporterMatchLabel,
@@ -82,6 +85,8 @@ export function NativeTechnicalEntry({
   const pendingInfoTap = useRef(false)
   const pendingTechTap = useRef(false)
   const usedAutoOpen = useRef(false)
+  const modalOpenRef = useRef(false)
+  modalOpenRef.current = Boolean(reportOpen || lockModal)
   const active = useContext(NativeDetailActiveContext)
   const [shown, setShown] = useState(true)
   useDidShow(() => setShown(true))
@@ -98,14 +103,16 @@ export function NativeTechnicalEntry({
   useEffect(() => {
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
-    setEntry((previous) => ({
-      phase: hasRecorderRole ? 'loading' : 'ready',
-      hasScope: previous.hasScope,
-      infoAllowed: false,
-      infoReason: '',
-      techAllowed: false,
-      techReason: '',
-    }))
+    if (!modalOpenRef.current) {
+      setEntry((previous) => ({
+        phase: hasRecorderRole ? 'loading' : 'ready',
+        hasScope: previous.hasScope,
+        infoAllowed: false,
+        infoReason: '',
+        techAllowed: false,
+        techReason: '',
+      }))
+    }
     const resolveTap = (next: EntryPermState) => {
       if (pendingInfoTap.current) {
         pendingInfoTap.current = false
@@ -193,7 +200,16 @@ export function NativeTechnicalEntry({
         setEntry(next)
         resolveTap(next)
       } finally {
-        if (alive) timer = setTimeout(() => void refresh(), 15000)
+        if (alive) {
+          timer = setTimeout(() => {
+            if (!alive) return
+            if (modalOpenRef.current) {
+              timer = setTimeout(() => void refresh(), 5000)
+              return
+            }
+            void refresh()
+          }, 15000)
+        }
       }
     }
     if (user && shown && active) void refresh()
@@ -298,6 +314,7 @@ type EntryMatch = {
   recordingComplete?: boolean
   id: string
   tournamentId?: string
+  competitionTag?: string
   scheduledStartAt: string | null
   status: string
   homeScore: number | null
@@ -306,15 +323,16 @@ type EntryMatch = {
   awayTeam: { shortName?: string; name: string } | null
 }
 export function NativeReporterMatches({
-  tournamentId,
+  tournamentId: _initialTournamentId,
   onSelect,
 }: {
   tournamentId: string
   onSelect: () => void
 }) {
   const [catalog, setCatalog] = useState<Array<{ id: string; name: string }>>([]),
+    [ongoingTournaments, setOngoingTournaments] = useState<Array<{ id: string; name: string }>>([]),
     [caps, setCaps] = useState<AccountCapabilities | null>(null)
-  const [selected, setSelected] = useState(tournamentId),
+  const [selected, setSelected] = useState(''),
     [matches, setMatches] = useState<EntryMatch[]>([]),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(false)
@@ -341,11 +359,18 @@ export function NativeReporterMatches({
                 s.type === 'MATCH',
             ),
         )
+        const ongoing = selectOngoingReporterTournaments(data, tournaments)
+        const hasCombined = ongoing.length > 1
+        const pickerList = hasCombined
+          ? [{ id: COMBINED_ONGOING_TOURNAMENT_ID, name: '进行中赛事（男足+女足）' }, ...tournaments]
+          : tournaments
         setCaps(capabilities)
-        setCatalog(tournaments)
-        setSelected((current) =>
-          tournaments.some((t) => t.id === current) ? current : tournaments[0]?.id || '',
-        )
+        setOngoingTournaments(ongoing)
+        setCatalog(pickerList)
+        setSelected((current) => {
+          if (current && pickerList.some((t) => t.id === current)) return current
+          return hasCombined ? COMBINED_ONGOING_TOURNAMENT_ID : tournaments[0]?.id || ''
+        })
       })
       .catch((issue) => {
         if (alive) setError(issue instanceof Error ? issue.message : '比赛读取失败')
@@ -364,45 +389,60 @@ export function NativeReporterMatches({
     setError('')
     setMatches([])
     setExpanded(false)
-    void Promise.all([
-      request<{ schedule: EntryMatch[] }>(
-        `/public/tournaments/${encodeURIComponent(selected)}/competition-data`,
-      )
-        .then((competition) => ({ matches: competition.schedule }))
-        .catch(() =>
-          request<{ matches: EntryMatch[] }>(
-            `/public/tournaments/${encodeURIComponent(selected)}/schedule`,
-          ),
-        ),
-      technicalApi.overview(selected),
-    ])
-      .then(([data, overview]) => {
-        const recorded = new Map(overview.items.map((item) => [item.matchId, item]))
-        if (alive)
-          setMatches(
-            sortReporterMatches(
-              data.matches
-                .filter((match) =>
-                  canReportMatch(caps.actions['matchReports.write'], caps.organizationId, {
-                    id: match.id,
-                    tournamentId: selected,
-                  }),
-                )
-                .map((match) => {
-                  const entry = recorded.get(match.id)
-                  return {
-                    ...match,
-                    homeScore: entry?.homeScore ?? match.homeScore,
-                    awayScore: entry?.awayScore ?? match.awayScore,
-                    recordingComplete:
-                      overview.completionRuleVersion === 1 && entry?.recorded === true,
-                  }
-                }),
+    const isCombined = selected === COMBINED_ONGOING_TOURNAMENT_ID
+    const targets = isCombined
+      ? ongoingTournaments
+      : catalog.filter((t) => t.id === selected)
+    const cupCount = new Set(
+      targets.map((t) => t.name.split('·')[0]!.replace(/（[男女]足）$/, '').trim()),
+    ).size
+    const loadOneTournament = async (target: { id: string; name: string }) => {
+      const [data, overview] = await Promise.all([
+        request<{ schedule: EntryMatch[] }>(
+          `/public/tournaments/${encodeURIComponent(target.id)}/competition-data`,
+        )
+          .then((competition) => ({ matches: competition.schedule }))
+          .catch(() =>
+            request<{ matches: EntryMatch[] }>(
+              `/public/tournaments/${encodeURIComponent(target.id)}/schedule`,
             ),
-          )
-      })
-      .catch((issue) => {
-        if (alive) setError(issue instanceof Error ? issue.message : '赛程读取失败')
+          ),
+        technicalApi.overview(target.id),
+      ])
+      const recorded = new Map(overview.items.map((item) => [item.matchId, item]))
+      const tag = isCombined ? reporterTournamentTag(target.name, cupCount > 1) : ''
+      return data.matches
+        .filter((match) =>
+          canReportMatch(caps.actions['matchReports.write'], caps.organizationId, {
+            id: match.id,
+            tournamentId: target.id,
+          }),
+        )
+        .map((match) => {
+          const entry = recorded.get(match.id)
+          return {
+            ...match,
+            tournamentId: target.id,
+            ...(tag ? { competitionTag: tag } : {}),
+            homeScore: entry?.homeScore ?? match.homeScore,
+            awayScore: entry?.awayScore ?? match.awayScore,
+            recordingComplete: overview.completionRuleVersion === 1 && entry?.recorded === true,
+          }
+        })
+    }
+    void Promise.allSettled(targets.map((target) => loadOneTournament(target)))
+      .then((results) => {
+        if (!alive) return
+        const merged: EntryMatch[] = []
+        let firstError = ''
+        for (const res of results) {
+          if (res.status === 'fulfilled') merged.push(...res.value)
+          else if (!firstError) {
+            firstError = res.reason instanceof Error ? res.reason.message : '赛程读取失败'
+          }
+        }
+        if (!merged.length && firstError) setError(firstError)
+        else setMatches(sortReporterMatches(merged))
       })
       .finally(() => {
         if (alive) setLoading(false)
@@ -410,7 +450,7 @@ export function NativeReporterMatches({
     return () => {
       alive = false
     }
-  }, [selected, caps, attempt])
+  }, [selected, caps, ongoingTournaments, catalog, attempt])
   const filtered = filterReporterMatches(matches, query, pendingOnly)
   const hasFilter = Boolean(query.trim() || pendingOnly)
   return (
@@ -468,7 +508,7 @@ export function NativeReporterMatches({
           className={`native-reporter-match is-${reporterMatchKind(match)}`}
           onClick={() => {
             onSelect()
-            void openMatch(match.id)
+            void openMatch(match.id, match.tournamentId)
           }}
         >
           <View className="native-reporter-match__copy">
@@ -477,6 +517,7 @@ export function NativeReporterMatches({
               {match.awayTeam?.shortName || match.awayTeam?.name || '待定'}
             </Text>
             <Text>
+              {match.competitionTag ? `${match.competitionTag} · ` : ''}
               {match.scheduledStartAt
                 ? `${formatDate(match.scheduledStartAt)} ${formatTime(match.scheduledStartAt)}`
                 : '时间待定'}{' '}

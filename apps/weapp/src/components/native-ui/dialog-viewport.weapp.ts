@@ -19,7 +19,7 @@ export function reportDialogInputBlur() {
   Taro.eventCenter?.trigger(DIALOG_BLUR_EVENT)
 }
 
-export { DIALOG_FOCUS_EVENT }
+export { DIALOG_FOCUS_EVENT, DIALOG_BLUR_EVENT }
 
 /** Only the dialog layout follows the keyboard. Its backdrop remains fixed to all four edges. */
 export function useDialogViewport(initial: Size) {

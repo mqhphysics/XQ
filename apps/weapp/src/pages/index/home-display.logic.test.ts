@@ -108,6 +108,13 @@ test('focus always uses at most two real games and fills a completed tournament 
     nativeFocusMatches([older, recent]).map((item) => item.id),
     ['recent', 'older'],
   )
+  assert.deepEqual(
+    nativeFocusMatches([
+      match('up-1', { scheduledStartAt: '2026-09-02T11:00:00Z' }),
+      match('up-2', { scheduledStartAt: '2026-09-03T11:00:00Z' }),
+    ], Date.parse('2026-09-01T13:00:00Z')).map((item) => item.id),
+    ['up-1', 'up-2'],
+  )
 })
 test('a final without a date or assigned teams still takes the unfinished slot', () => {
   const final = match('final', {

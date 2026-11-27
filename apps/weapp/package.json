@@ -1,6 +1,6 @@
 {
   "name": "@xiaoqiu/weapp",
-  "version": "0.9.13",
+  "version": "0.9.14",
   "private": true,
   "scripts": {
     "dev": "taro build --type weapp --watch",

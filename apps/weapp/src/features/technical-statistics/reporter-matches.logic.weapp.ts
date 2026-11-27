@@ -47,6 +47,56 @@ export function filterReporterMatches<
   })
 }
 
+export const COMBINED_ONGOING_TOURNAMENT_ID = '__ongoing__'
+
+export type ReporterTournamentCandidate = {
+  id: string
+  seasonId: string
+  competitionDefinitionId: string
+  name: string
+  status: string
+}
+
+export type ReporterCatalogSource = {
+  defaultTournamentId?: string | null
+  competitions: Array<{ id: string; cupName: string; gender?: string }>
+  tournaments: ReporterTournamentCandidate[]
+}
+
+export function selectOngoingReporterTournaments<T extends ReporterTournamentCandidate>(
+  catalog: { defaultTournamentId?: string | null; competitions: Array<{ id: string; cupName: string }> },
+  authorized: readonly T[],
+): T[] {
+  const active = authorized.filter((t) => t.status !== 'COMPLETED')
+  const pool = active.length ? active : authorized
+  if (!pool.length) return []
+  const anchor = pool.find((t) => t.id === catalog.defaultTournamentId) ?? pool[0]!
+  const anchorCup = catalog.competitions.find((c) => c.id === anchor.competitionDefinitionId)?.cupName
+  if (anchorCup) {
+    const siblings = pool.filter(
+      (t) =>
+        t.seasonId === anchor.seasonId &&
+        catalog.competitions.some(
+          (c) => c.id === t.competitionDefinitionId && c.cupName === anchorCup,
+        ),
+    )
+    if (siblings.length > 1) return siblings
+  }
+  return active.length ? active : [...pool]
+}
+
+export function reporterTournamentTag(tournamentName: string, multipleCups: boolean): string {
+  const genderMatch = tournamentName.match(/（(男足|女足)）/)?.[1] || ''
+  if (!multipleCups) return genderMatch
+  const cup = tournamentName
+    .split('·')[0]!
+    .replace(/（[男女]足）$/, '')
+    .replace(/^\d{4}\s*/, '')
+    .trim()
+    .slice(0, 3)
+  return `${cup}${genderMatch}`.trim()
+}
+
 export function sortReporterMatches<T extends ReporterMatchState>(matches: T[]) {
   const rank = { live: 0, pending: 1, upcoming: 2, recorded: 3, inactive: 4 }
   const isTbd = (m: ReporterMatchState) =>

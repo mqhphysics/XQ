@@ -9,6 +9,8 @@ export type FocusCardMatch = {
   roundName?: string | null
   focusGender?: string
   scheduledStartAt: string | null
+  homeScore?: number | null
+  awayScore?: number | null
 }
 
 export function focusCardGender(value: string) {
@@ -27,10 +29,20 @@ export function selectFocusCards<T extends FocusCardMatch>(ranked: T[]): T[] {
     ...new Map(ranked.filter(focusVisible).map((match) => [match.id, match])).values(),
   ]
   const finished = matches.filter((match) => focusFinished(match.status))
+  const scoredFinished = finished.filter(
+    (match) =>
+      match.homeScore !== null &&
+      match.homeScore !== undefined &&
+      match.awayScore !== null &&
+      match.awayScore !== undefined,
+  )
+  const leftPool = scoredFinished.length ? scoredFinished : finished
   const pending = matches.filter((match) => focusPending(match.status))
   if (pending.length) {
-    const right = pending.find((match) => match.status !== 'LIVE') ?? pending[0]!
-    return finished.length ? [finished[0]!, right] : [right]
+    const nonLive = pending.filter((match) => match.status !== 'LIVE')
+    const right = nonLive[0] ?? pending[0]!
+    if (leftPool.length) return [leftPool[0]!, right]
+    return [...nonLive, ...pending.filter((match) => match.status === 'LIVE')].slice(0, 2)
   }
   const finals = finished.filter((match) => fixtureRoundKind(match) === 'final')
   const finalFor = (gender: string) =>

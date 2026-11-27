@@ -5,7 +5,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WriteMatchReportDto } from '../../../../../packages/api-client/src/generated/index'
 import { DataState } from '../../components/public-ui'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
-import { DIALOG_FOCUS_EVENT } from '../../components/native-ui/dialog-viewport.weapp'
+import {
+  DIALOG_FOCUS_EVENT,
+  reportDialogInputBlur,
+} from '../../components/native-ui/dialog-viewport.weapp'
 import { lineupPlanRepository } from '../captain-roster/lineup-plan.repository'
 import { readSession } from '../product/session'
 import { createClientActionId, productRepository } from '../product/product.repository'
@@ -213,6 +216,7 @@ function NumericComboInput({
         value={value}
         disabled={disabled}
         onFocus={() => Taro.eventCenter?.trigger(DIALOG_FOCUS_EVENT, id)}
+        onBlur={() => reportDialogInputBlur()}
         onInput={(e) => onChange(e.detail.value.replace(/\D/g, '').slice(0, maxLength))}
       />
       <Picker
@@ -623,6 +627,7 @@ export function NativeMatchReportDialog({
               value={reason}
               maxlength={240}
               onFocus={() => Taro.eventCenter?.trigger(DIALOG_FOCUS_EVENT, 'report-change-reason')}
+              onBlur={() => reportDialogInputBlur()}
               onInput={(e) => setReason(e.detail.value)}
             />
             <Button

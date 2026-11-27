@@ -18,6 +18,20 @@ test('today results stay ahead of future games and live matches are never duplic
   )
 })
 
+test('numerous upcoming fixtures do not crowd out recent finished results', () => {
+  const upcoming = Array.from({ length: 6 }, (_, i) => ({
+    id: `upcoming-${i}`,
+    status: 'SCHEDULED',
+    scheduledStartAt: new Date(`2026-10-2${i + 2}T04:20Z`),
+  }))
+  const finished = [
+    { id: 'prev-result', status: 'FINISHED', scheduledStartAt: new Date('2026-10-20T04:20Z') },
+  ]
+  const featured = featuredHomeMatches([...upcoming, ...finished], new Date('2026-10-21T07:00Z'))
+  assert.ok(featured.some((m) => m.id === 'prev-result'))
+  assert.ok(featured.some((m) => m.id === 'upcoming-0'))
+})
+
 test('adjudicated fixtures stay accessible in the schedule and do not occupy home focus slots', () => {
   const rows = [
     {

@@ -14,6 +14,7 @@ import { holdNativeOverlay } from '../../features/native-navigation/overlay.weap
 import {
   personalBackgroundUrl,
   playerBackgroundUrl,
+  useRetriableMediaSrc,
 } from '../../features/managed-media/backgrounds.weapp'
 import { openPlayer } from '../../features/product/player-navigation'
 import { roleLabel, positionLabel } from '../../features/product/product.format'
@@ -43,11 +44,10 @@ type AccountData = {
   failure: string
 }
 function AccountBackdrop({ src, fallback }: { src: string; fallback: string }) {
-  const [failed, setFailed] = useState(false)
-  useEffect(() => setFailed(false), [src])
+  const state = useRetriableMediaSrc(src, fallback)
   return (
     <View className="native-account-backdrop" aria-hidden>
-      <Image src={failed ? fallback : src} mode="aspectFit" onError={() => setFailed(true)} />
+      <Image src={state.src} mode="aspectFit" onLoad={state.onLoad} onError={state.onError} />
       <View />
     </View>
   )

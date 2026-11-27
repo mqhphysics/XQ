@@ -388,6 +388,14 @@ export function PostCard({
     else onOpen()
   }
   const [imageFailed, setImageFailed] = useState(false)
+  const [imageRetry, setImageRetry] = useState(0)
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(retryTimerRef.current), [])
+  useEffect(() => {
+    clearTimeout(retryTimerRef.current)
+    setImageFailed(false)
+    setImageRetry(0)
+  }, [post.id, post.imageUrl])
   const likePending = useRef(false)
   const images =
     (variant === 'home' || Taro.getEnv() === Taro.ENV_TYPE.WEAPP) && !imageFailed
@@ -486,9 +494,22 @@ export function PostCard({
               className="post-card__image"
               {...(Taro.getEnv() === Taro.ENV_TYPE.WEAPP ? { lazyLoad: true } : {})}
               mode="aspectFill"
-              src={sizedMediaUrl(url, 480) ?? url}
+              src={(() => {
+                const base = sizedMediaUrl(url, 480) ?? url
+                if (imageRetry <= 0 || !/^https?:\/\//i.test(base)) return base
+                return `${base}${base.includes('?') ? '&' : '?'}_r=${imageRetry}`
+              })()}
               {...webImageProps(480, 320)}
-              onError={() => setImageFailed(true)}
+              onError={() => {
+                if (imageRetry < 2) {
+                  clearTimeout(retryTimerRef.current)
+                  retryTimerRef.current = setTimeout(() => {
+                    setImageRetry((n) => n + 1)
+                  }, 700)
+                  return
+                }
+                setImageFailed(true)
+              }}
               onClick={(event) => {
                 event.stopPropagation()
                 if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) open()

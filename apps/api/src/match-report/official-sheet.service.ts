@@ -109,11 +109,16 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(OfficialSheetService.name)
   private readonly pending = new Map<string, Promise<void>>()
   private cleanupTimer?: ReturnType<typeof setInterval>
+  private orientationFetchImpl: typeof fetch = fetch
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuthService) private readonly auth: AuthService,
   ) {}
+
+  setOrientationFetchForTest(fn: typeof fetch) {
+    this.orientationFetchImpl = fn
+  }
 
   onModuleInit() {
     const clean = () =>
@@ -469,19 +474,21 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
       throw badRequest('图片分辨率过低，无法作为四官表原图存档')
     }
 
-    // Preserve pixel dimensions & detail when EXIF orientation needs upright rotation.
-    if (meta.orientation && meta.orientation > 1) {
-      const rotated = sharp(rawBuffer, { limitInputPixels: 100_000_000 }).rotate()
-      if (formatSpec.ext === 'jpg') {
-        finalBuffer = await rotated.jpeg({ quality: 96, chromaSubsampling: '4:4:4' }).toBuffer()
-      } else if (formatSpec.ext === 'png') {
-        finalBuffer = await rotated.png({ compressionLevel: 6 }).toBuffer()
-      } else {
-        finalBuffer = await rotated.webp({ quality: 96 }).toBuffer()
+    // Apply EXIF normalization and auto-rotate landscape sheets to portrait so vertical forms stay upright.
+    const needsExifRotate = Boolean(meta.orientation && meta.orientation > 1)
+    const exifSwaps = (meta.orientation ?? 1) >= 5
+    const effW = exifSwaps ? height : width
+    const effH = exifSwaps ? width : height
+    const needsPortraitRotate = effW > effH
+    if (needsExifRotate || needsPortraitRotate) {
+      let rotated = sharp(rawBuffer, { limitInputPixels: 100_000_000 }).rotate()
+      if (needsPortraitRotate) {
+        rotated = rotated.rotate(90)
       }
+      finalBuffer = await encodeSheetBuffer(rotated, formatSpec.ext)
       const rotatedMeta = await sharp(finalBuffer, { limitInputPixels: 100_000_000 }).metadata()
-      width = rotatedMeta.width ?? width
-      height = rotatedMeta.height ?? height
+      width = rotatedMeta.width ?? effW
+      height = rotatedMeta.height ?? effH
     }
 
     const sha256 = createHash('sha256').update(finalBuffer).digest('hex')
@@ -548,7 +555,96 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
 
     const items = await this.loadMatchItems(this.prisma, session.organizationId, match.id)
     const created = items.find((item) => item.id === sheetId) ?? items[0]!
+    if (process.env.SHEET_AI_API_KEY?.trim()) {
+      void this.verifyAndFixOrientationSilently(created.id).catch(() => {})
+    }
     return { sheet: created, items }
+  }
+
+  async verifyAndFixOrientationSilently(sheetId: string): Promise<boolean> {
+    const apiKey = process.env.SHEET_AI_API_KEY?.trim()
+    if (!apiKey) return false
+    const row = await this.prisma.matchOfficialSheet.findFirst({
+      where: { id: sheetId, deletedAt: null },
+    })
+    if (!row) return false
+    const formatEntry = Object.values(EXT_BY_FORMAT).find((item) => item.mimeType === row.mimeType)
+    if (!formatEntry) return false
+    const sourceBuffer = await readFile(
+      this.storedFilePath(row.organizationId, row.matchId, row.fileName),
+    )
+    const thumb = await sharp(sourceBuffer, { limitInputPixels: 100_000_000 })
+      .resize({ width: 960, height: 960, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 78 })
+      .toBuffer()
+    const baseUrl = (process.env.SHEET_AI_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '')
+    const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`
+    const model = process.env.SHEET_AI_MODEL?.trim() || 'deepseek-flash'
+    const response = await this.orientationFetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({
+        model,
+        thinking: { type: 'disabled' },
+        temperature: 0,
+        max_tokens: 80,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content:
+              '判断这张校园足球四官记录表图片需要顺时针旋转多少度才能让表头印刷中文字处于正向直立阅读方向。仅输出 JSON。',
+          },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: '允许值只有 0、90、180、270。若文字上下倒置返回 180，若已正向直立或无法判断返回 0。仅输出 {"rotateClockwise":0}',
+              },
+              {
+                type: 'image_url',
+                image_url: { url: `data:image/jpeg;base64,${thumb.toString('base64')}` },
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    if (!response.ok) return false
+    const payload = (await response.json()) as { choices?: Array<{ message?: { content?: unknown } }> }
+    const rawContent = payload?.choices?.[0]?.message?.content
+    if (typeof rawContent !== 'string') return false
+    const matched = rawContent.match(/\{[\s\S]*\}/)?.[0]
+    if (!matched) return false
+    const parsed = JSON.parse(matched) as { rotateClockwise?: unknown }
+    const deg = Number(parsed.rotateClockwise)
+    if (deg !== 90 && deg !== 180 && deg !== 270) return false
+    const rotatedBuffer = await encodeSheetBuffer(
+      sharp(sourceBuffer, { limitInputPixels: 100_000_000 }).rotate(deg),
+      formatEntry.ext,
+    )
+    const rotatedMeta = await sharp(rotatedBuffer, { limitInputPixels: 100_000_000 }).metadata()
+    const newSha = createHash('sha256').update(rotatedBuffer).digest('hex')
+    const newFileName = `${newSha}.${formatEntry.ext}`
+    const targetFile = this.storedFilePath(row.organizationId, row.matchId, newFileName)
+    try {
+      await writeFile(targetFile, rotatedBuffer, { flag: 'wx' })
+    } catch (issue) {
+      if ((issue as NodeJS.ErrnoException).code !== 'EEXIST') throw issue
+    }
+    await this.prisma.matchOfficialSheet.update({
+      where: { id: row.id },
+      data: {
+        fileName: newFileName,
+        sha256: newSha,
+        byteSize: rotatedBuffer.length,
+        width: rotatedMeta.width ?? row.width,
+        height: rotatedMeta.height ?? row.height,
+      },
+    })
+    return true
   }
 
   async deleteSheet(
@@ -607,7 +703,7 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
     const cleanSheetId = assertUuidPath(sheetId, '四官表标识')
     if (!STORED_FILENAME_PATTERN.test(fileName)) throw notFound('四官表图片不存在')
     const row = await this.prisma.matchOfficialSheet.findFirst({
-      where: { id: cleanSheetId, fileName, deletedAt: null },
+      where: { id: cleanSheetId, deletedAt: null },
     })
     if (!row) throw notFound('四官表图片不存在或已删除')
     try {
@@ -1054,7 +1150,7 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
     const rows = await db.matchOfficialSheet.findMany({
       where: { organizationId, matchId, deletedAt: null },
       include: { uploadedBy: { select: { id: true, displayName: true } } },
-      orderBy: [{ createdAt: 'desc' }],
+      orderBy: [{ createdAt: 'asc' }],
     })
     return rows.map((row) => serializeSheetRow(row))
   }
@@ -1227,6 +1323,19 @@ function forbidden(message: string) {
     code: ERROR_CODES.FORBIDDEN,
     message,
   })
+}
+
+async function encodeSheetBuffer(
+  pipeline: sharp.Sharp,
+  ext: 'jpg' | 'png' | 'webp',
+): Promise<Buffer> {
+  if (ext === 'jpg') {
+    return pipeline.jpeg({ quality: 96, chromaSubsampling: '4:4:4' }).toBuffer()
+  }
+  if (ext === 'png') {
+    return pipeline.png({ compressionLevel: 6 }).toBuffer()
+  }
+  return pipeline.webp({ quality: 96 }).toBuffer()
 }
 
 function conflict(message: string) {

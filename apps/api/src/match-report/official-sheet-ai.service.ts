@@ -334,6 +334,10 @@ export class OfficialSheetAiService {
         '你是校园八人制足球赛事“四官表（第四官员比赛记录表）”视觉识别助手。',
         '请仔细阅读照片中的所有信息，并与提供的主客队名单（球衣号码与姓名）准确匹配后，仅输出合法的 JSON 对象（不要使用 markdown 代码块或多余解释）。',
         '无法辨认的字段请填 null 或空数组，禁止编造名单以外的 playerId。',
+        '重要计时与首发规则：',
+        '1. 表中常见的读秒格式如 12\'27、16\'05、38\'34、47\'27、52\'38、57\'35，表示“第12分27秒”等秒表计时，撇号前的数字是 minute（12、16、38、47、52、57），撇号后的两位数字是秒数，绝对不能填入 addedMinute！addedMinute 仅当表中在半场或全场节点明确标注 +X（如 30+2、60+1、20+1、40+2）时填写，其余情况一律填 ""。',
+        '2. 若事件时间写为当日现实钟点（如 12:38），请对照表头“上半场开始时间/下半场开始时间”换算为比赛分钟（校园八人制通常男足半场30分钟/全场60分钟，女足半场20分钟/全场40分钟）。',
+        '3. homeStarters / awayStarters：校园八人制每队首发最多 8 人，只收入表内有明确手写对勾（✓ / √ / 圈标）的首发球员（每队最多 8 人）；若整队名单完全没有勾选标记，则返回 []，禁止把整份印刷大名单全部塞入首发。',
       ].join('\n'),
       user: [
         `比赛：${context.match.title}（${context.match.isKnockout ? '淘汰赛' : '小组赛/常规赛'}）`,
@@ -350,14 +354,14 @@ export class OfficialSheetAiService {
         '  "homePenaltyScore": number | null,',
         '  "awayPenaltyScore": number | null,',
         '  "outcome": "FINISHED" | "HOME_FORFEIT" | "AWAY_FORFEIT" | "ABANDONED" | null,',
-        '  "homeStarters": ["playerId"],',
-        '  "awayStarters": ["playerId"],',
+        '  "homeStarters": ["最多8个明确勾选首发的 playerId"],',
+        '  "awayStarters": ["最多8个明确勾选首发的 playerId"],',
         '  "events": [',
         '    {',
         '      "kind": "GOAL" | "OWN_GOAL" | "YELLOW_CARD" | "RED_CARD" | "SUBSTITUTION",',
         '      "side": "HOME" | "AWAY",',
-        '      "minute": "数字字符串，如 23，未知填空串",',
-        '      "addedMinute": "补时分钟字符串，无则空串",',
+        '      "minute": "仅比赛分钟数字字符串，如 12\'27 填 12；未知填空串",',
+        '      "addedMinute": "仅半场/全场补时分钟字符串（如 30+2 填 2），秒数禁止填此字段，无补时填空串",',
         '      "playerId": "主事件球员 id（乌龙球未确定填目标方/空串；换人为下场球员 id）",',
         '      "relatedPlayerId": "助攻或换上球员 id，无则空串"',
         '    }',
@@ -439,25 +443,14 @@ function normalizeRecognizedResult(
           ? (item.kind as OfficialSheetAiEventResultDto['kind'])
           : null
       if (!side || !kind) continue
-      const minNum = Number(item.minute)
-      const minute =
-        Number.isInteger(minNum) && minNum >= 0 && minNum <= 120
-          ? String(minNum)
-          : typeof item.minute === 'string' && /^\d{1,3}$/.test(item.minute.trim()) && Number(item.minute.trim()) <= 120
-            ? item.minute.trim()
-            : ''
-      const addNum = Number(item.addedMinute)
-      const addedMinute =
-        item.addedMinute !== '' && item.addedMinute != null && Number.isInteger(addNum) && addNum >= 0 && addNum <= 30
-          ? String(addNum)
-          : ''
+      const parsedTime = parseSheetEventMinute(item.minute, item.addedMinute)
       const playerId = pickPlayer(side, item.playerId)
       const relatedPlayerId = pickPlayer(side, item.relatedPlayerId)
       events.push({
         kind,
         side,
-        minute,
-        addedMinute,
+        minute: parsedTime.minute,
+        addedMinute: parsedTime.addedMinute,
         playerId,
         relatedPlayerId: relatedPlayerId === playerId ? '' : relatedPlayerId,
       })
@@ -508,4 +501,49 @@ function normalizeRecognizedResult(
     penaltyKicks,
     notes: typeof parsed.notes === 'string' ? parsed.notes.slice(0, 600) : '',
   }
+}
+
+const STOPPAGE_MINUTE_BOUNDARIES = new Set([20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 105, 120])
+
+function parseSheetEventMinute(
+  rawMinute: unknown,
+  rawAddedMinute: unknown,
+): { minute: string; addedMinute: string } {
+  let minute = ''
+  let addedMinute = ''
+
+  if (typeof rawMinute === 'number' && Number.isInteger(rawMinute) && rawMinute >= 0 && rawMinute <= 120) {
+    minute = String(rawMinute)
+  } else if (typeof rawMinute === 'string') {
+    const trimmed = rawMinute.trim()
+    const stoppageMatch = trimmed.match(/^(\d{1,3})\s*\+\s*(\d{1,2})$/)
+    const stopwatchMatch = trimmed.match(/^(\d{1,3})\s*['′"″分]\s*(\d{1,2})["″秒]?$/)
+    if (stoppageMatch) {
+      const m = Number(stoppageMatch[1])
+      const a = Number(stoppageMatch[2])
+      if (Number.isInteger(m) && m >= 0 && m <= 120) minute = String(m)
+      if (Number.isInteger(a) && a > 0 && a <= 15) addedMinute = String(a)
+    } else if (stopwatchMatch) {
+      const m = Number(stopwatchMatch[1])
+      if (Number.isInteger(m) && m >= 0 && m <= 120) minute = String(m)
+    } else if (/^\d{1,3}$/.test(trimmed)) {
+      const m = Number(trimmed)
+      if (Number.isInteger(m) && m >= 0 && m <= 120) minute = String(m)
+    }
+  }
+
+  if (!addedMinute && rawAddedMinute !== '' && rawAddedMinute != null) {
+    const addNum = Number(String(rawAddedMinute).trim())
+    if (Number.isInteger(addNum) && addNum > 0 && addNum <= 15) {
+      addedMinute = String(addNum)
+    }
+  }
+
+  // Stoppage time only occurs at regulation half/full-time boundaries (never e.g. 12+27 from 12'27 stopwatch seconds).
+  const minVal = minute ? Number(minute) : NaN
+  if (!Number.isInteger(minVal) || !STOPPAGE_MINUTE_BOUNDARIES.has(minVal)) {
+    addedMinute = ''
+  }
+
+  return { minute, addedMinute }
 }

@@ -4,7 +4,11 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { NativeDialogProps } from './index'
 import { holdNativeOverlay } from '../../features/native-navigation/overlay.weapp'
 import { registerDialogScroll } from '../../features/native-navigation/dialog-scroll.weapp'
-import { DIALOG_FOCUS_EVENT, useDialogViewport } from './dialog-viewport.weapp'
+import {
+  DIALOG_BLUR_EVENT,
+  DIALOG_FOCUS_EVENT,
+  useDialogViewport,
+} from './dialog-viewport.weapp'
 import { dialogBodyHeight } from './dialog-size.logic'
 import {
   confirmNativeDiscard,
@@ -84,17 +88,25 @@ export function NativeDialog({
   }, [compact, contentId, children, bodyHeight, fullScreen])
   /* scroll-into-view cannot reach ids inside nested custom components (the RootPortal and Taro's
      comp boundary), so the focused block is measured and scrolled to with scrollTop instead. */
-  const [focusTop, setFocusTop] = useState<number | null>(null)
+  const [focusTop, setFocusTop] = useState<number | undefined>(undefined)
   const scrollPosition = useRef(0),
     scrollLimit = useRef(0),
     focusedInputId = useRef(''),
     prevViewport = useRef(viewport),
     revealingRef = useRef(false),
+    lastProgrammaticAt = useRef(0),
     revealClearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const scrollBounds = useRef<{ top: number; bottom: number } | null>(null)
+  const manualSyncTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const dragScrollingRef = useRef(false)
   const [dragScrolling, setDragScrolling] = useState(false)
   const scrollId = contentId + '-scroll'
+  const applyScrollTop = (target: number) => {
+    lastProgrammaticAt.current = Date.now()
+    setFocusTop((prev) =>
+      prev !== undefined && Math.abs(prev - target) < 0.5 ? target + 0.02 : target,
+    )
+  }
   useEffect(() => {
     if (fullScreen) return
     let active = true
@@ -103,7 +115,7 @@ export function NativeDialog({
       if (!targetId) return
       clearTimeout(revealTimerRef.current)
       revealTimerRef.current = setTimeout(() => {
-        if (!active) return
+        if (!active || focusedInputId.current !== targetId) return
         const query = Taro.createSelectorQuery()
         query.select(`#${scrollId}`).boundingClientRect()
         query.select(`#${scrollId}`).scrollOffset()
@@ -111,7 +123,7 @@ export function NativeDialog({
         query.selectAll(`.native-dialog >>> #${targetId}`).boundingClientRect()
         query.exec((result: unknown[]) => {
           type Box = { top?: number; bottom?: number; scrollTop?: number }
-          if (!active) return
+          if (!active || focusedInputId.current !== targetId) return
           const scroll = (result?.[0] as Box | null) ?? null
           const offset = (result?.[1] as Box | null) ?? null
           const candidates = [
@@ -140,10 +152,9 @@ export function NativeDialog({
           if (nextTop !== null && Math.abs(nextTop - currentTop) > 4) {
             revealingRef.current = true
             clearTimeout(revealClearTimer.current)
-            setFocusTop(nextTop)
+            applyScrollTop(nextTop)
             revealClearTimer.current = setTimeout(() => {
               revealingRef.current = false
-              setFocusTop(null)
             }, 320)
           }
         })
@@ -154,7 +165,11 @@ export function NativeDialog({
       focusedInputId.current = targetId
       if (targetId) revealFocusedInput(targetId)
     }
+    const onInputBlur = () => {
+      focusedInputId.current = ''
+    }
     Taro.eventCenter?.on(DIALOG_FOCUS_EVENT, onInputFocus)
+    Taro.eventCenter?.on(DIALOG_BLUR_EVENT, onInputBlur)
     if (viewport < prevViewport.current && focusedInputId.current) {
       revealFocusedInput(focusedInputId.current)
     }
@@ -163,9 +178,16 @@ export function NativeDialog({
       active = false
       clearTimeout(revealTimerRef.current)
       Taro.eventCenter?.off(DIALOG_FOCUS_EVENT, onInputFocus)
+      Taro.eventCenter?.off(DIALOG_BLUR_EVENT, onInputBlur)
     }
   }, [viewport, fullScreen, scrollId])
-  useEffect(() => () => clearTimeout(revealClearTimer.current), [])
+  useEffect(
+    () => () => {
+      clearTimeout(revealClearTimer.current)
+      clearTimeout(manualSyncTimer.current)
+    },
+    [],
+  )
   useEffect(
     () =>
       registerDialogScroll(contentId, {
@@ -179,7 +201,7 @@ export function NativeDialog({
           const moved = next - scrollPosition.current
           if (moved) {
             scrollPosition.current = next
-            setFocusTop(next)
+            applyScrollTop(next)
           }
           return moved
         },
@@ -214,10 +236,7 @@ export function NativeDialog({
     }
   }, [contentId, scrollId, height, fullScreen, children])
   useEffect(() => {
-    if (!focusId) {
-      setFocusTop(null)
-      return
-    }
+    if (!focusId) return
     let active = true
     const timer = setTimeout(() => {
       const query = Taro.createSelectorQuery()
@@ -233,7 +252,7 @@ export function NativeDialog({
           offset = list(1).at(-1),
           target = [...list(2), ...list(3)].find((item) => typeof item?.top === 'number')
         if (!active || typeof scroll?.top !== 'number' || typeof target?.top !== 'number') return
-        setFocusTop(
+        applyScrollTop(
           Math.max(0, Math.round((offset?.scrollTop ?? 0) + target.top - scroll.top - 12)),
         )
       })
@@ -301,10 +320,22 @@ export function NativeDialog({
                 enhanced
                 scrollAnchoring
                 showScrollbar={false}
-                {...(focusTop !== null ? { scrollTop: focusTop } : {})}
+                {...(focusTop !== undefined ? { scrollTop: focusTop } : {})}
                 scrollWithAnimation={!dragScrolling}
                 onScroll={(event) => {
-                  if (!dragScrollingRef.current) scrollPosition.current = event.detail.scrollTop
+                  if (!dragScrollingRef.current) {
+                    const top = event.detail.scrollTop
+                    scrollPosition.current = top
+                    if (!revealingRef.current && Date.now() - lastProgrammaticAt.current > 400) {
+                      focusedInputId.current = ''
+                      clearTimeout(manualSyncTimer.current)
+                      if (focusTop !== undefined) {
+                        manualSyncTimer.current = setTimeout(() => {
+                          setFocusTop(scrollPosition.current)
+                        }, 180)
+                      }
+                    }
+                  }
                 }}
                 style={`height:${height}px;`}
               >

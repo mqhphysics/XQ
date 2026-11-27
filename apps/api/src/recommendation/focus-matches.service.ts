@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common'
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common'
 import { ERROR_CODES, selectFocusCards } from '@xiaoqiu/contracts'
 import { AuthService } from '../auth/auth.service'
 import { PrismaService } from '../database/prisma.service'
@@ -9,6 +9,7 @@ import { emptyFocusPreferences, rankFocusMatches } from './focus-matches.logic'
 
 @Injectable()
 export class FocusMatchesService {
+  private readonly logger = new Logger(FocusMatchesService.name)
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuthService) private readonly auth: AuthService,
@@ -88,19 +89,25 @@ export class FocusMatchesService {
         viewedAt: item.lastViewedAt,
       }))
     }
-    const candidates = (
-      await Promise.all(
-        related.map(async (tournament) =>
-          (await this.experience.getFocusCandidates(organizationId, tournament.id)).map(
-            (match) => ({
-              ...match,
-              focusGender: tournament.competitionDefinition?.gender || '',
-              focusCupName: tournament.competitionDefinition?.cupName || '',
-            }),
-          ),
-        ),
+    const settled = await Promise.allSettled(
+      related.map(async (tournament) =>
+        (await this.experience.getFocusCandidates(organizationId, tournament.id)).map((match) => ({
+          ...match,
+          focusGender: tournament.competitionDefinition?.gender || '',
+          focusCupName: tournament.competitionDefinition?.cupName || '',
+        })),
+      ),
+    )
+    const candidates = settled.flatMap((entry, index) => {
+      if (entry.status === 'fulfilled') return entry.value
+      const failed = related[index]
+      this.logger.warn(
+        `Focus candidates skipped for tournament ${failed?.id ?? 'unknown'}: ${
+          entry.reason instanceof Error ? entry.reason.message : String(entry.reason)
+        }`,
       )
-    ).flat()
+      return []
+    })
     return { items: selectFocusCards(rankFocusMatches(candidates, preferences)) }
   }
 

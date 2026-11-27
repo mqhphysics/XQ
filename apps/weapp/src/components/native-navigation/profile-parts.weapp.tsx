@@ -1,10 +1,10 @@
 import { Button, Image, Text, View } from '@tarojs/components'
-import { useEffect, useState } from 'react'
 import type { PropsWithChildren } from 'react'
 import {
   teamBackgroundUrl,
   personalBackgroundUrl,
   playerBackgroundUrl,
+  useRetriableMediaSrc,
 } from '../../features/managed-media/backgrounds.weapp'
 import { scrollNativeDetailTop } from '../../features/native-navigation/index.weapp'
 import './profile.weapp.scss'
@@ -20,23 +20,23 @@ export function NativeProfileCover({
   player?: boolean
   compact?: boolean
 }>) {
-  const [candidate, setCandidate] = useState(0)
-  useEffect(() => setCandidate(0), [src, personal, player])
   const resolve = personal
     ? personalBackgroundUrl
     : player
       ? playerBackgroundUrl
       : teamBackgroundUrl
-  const sources = [...new Set([resolve(src), resolve(null)])]
+  const fallbackUrl = resolve(null)
+  const coverState = useRetriableMediaSrc(src ? resolve(src) : null, fallbackUrl)
   const height = compact ? 224 : 260
   return (
     <View className="native-profile-cover" style={`height:calc(${height}*var(--u));min-height:calc(${height}*var(--u));`}>
       <Image
         className="native-profile-cover__image"
-        src={sources[candidate] || sources[sources.length - 1]!}
+        src={coverState.src}
         style={`position:relative;display:block;width:100%;height:calc(${height}*var(--u));`}
         mode="aspectFill"
-        onError={() => setCandidate((value) => Math.min(sources.length - 1, value + 1))}
+        onLoad={coverState.onLoad}
+        onError={coverState.onError}
       />
       <View className="native-profile-cover__shade" />
       <View

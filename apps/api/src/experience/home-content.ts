@@ -31,9 +31,16 @@ export function featuredHomeMatches<
   const finished = matches
     .filter((m) => m.status === 'FINISHED')
     .sort((a, b) => (b.scheduledStartAt?.getTime() ?? 0) - (a.scheduledStartAt?.getTime() ?? 0))
+  const hasTodayFinished = [...live, ...current].some((m) => m.status === 'FINISHED')
+  const reservedFinished = !hasTodayFinished && finished.length ? finished.slice(0, 2) : []
+  const maxUpcoming = reservedFinished.length
+    ? Math.max(1, 6 - live.length - current.length - reservedFinished.length)
+    : upcoming.length
   return [
-    ...new Map([...live, ...current, ...upcoming, ...finished].map((m) => [m.id, m])).values(),
-  ].slice(0, 5)
+    ...new Map(
+      [...live, ...current, ...upcoming.slice(0, maxUpcoming), ...finished].map((m) => [m.id, m]),
+    ).values(),
+  ].slice(0, 6)
 }
 
 export function periodMinutes(document: unknown) {

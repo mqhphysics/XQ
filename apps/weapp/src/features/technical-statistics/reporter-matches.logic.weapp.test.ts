@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  COMBINED_ONGOING_TOURNAMENT_ID,
   filterReporterMatches,
+  reporterTournamentTag,
+  selectOngoingReporterTournaments,
   sortReporterMatches,
   reporterMatchKind,
   reporterMatchLabel,
@@ -66,4 +69,27 @@ test('live games come first, followed by missing results, upcoming games, and co
     ]).map((m) => m.id),
     ['real-later', 'tbd-early'],
   )
+})
+
+test('selectOngoingReporterTournaments groups men and women ongoing cups cleanly', () => {
+  const catalog = {
+    defaultTournamentId: 'cs-men',
+    competitions: [
+      { id: 'c-men', cupName: '计科杯' },
+      { id: 'c-women', cupName: '计科杯' },
+      { id: 'f-men', cupName: '新生杯' },
+    ],
+  }
+  const authorized = [
+    { id: 'cs-men', seasonId: '2026', competitionDefinitionId: 'c-men', name: '计科杯（男足）·2026', status: 'PUBLISHED' },
+    { id: 'cs-women', seasonId: '2026', competitionDefinitionId: 'c-women', name: '计科杯（女足）·2026', status: 'PUBLISHED' },
+    { id: 'fr-men', seasonId: '2026', competitionDefinitionId: 'f-men', name: '新生杯（男足）·2026', status: 'PUBLISHED' },
+  ]
+  assert.ok(COMBINED_ONGOING_TOURNAMENT_ID)
+  assert.deepEqual(
+    selectOngoingReporterTournaments(catalog, authorized).map((t) => t.id),
+    ['cs-men', 'cs-women'],
+  )
+  assert.equal(reporterTournamentTag('计科杯（女足）·2026', false), '女足')
+  assert.equal(reporterTournamentTag('计科杯（男足）·2026', true), '计科杯男足')
 })

@@ -209,6 +209,26 @@ export class ExperienceService {
     const registrationByTeam = new Map(
       registrations.map((registration) => [registration.teamId, registration]),
     )
+    const homeFeatured = featuredHomeMatches(matches)
+    const homeInferredRounds = inferGroupRoundNames(matches)
+    const featuredTournaments = [...new Set(homeFeatured.map((match) => match.tournamentId))]
+    const officialByTournament = new Map<
+      string,
+      Awaited<ReturnType<ResultsService['readTournamentResults']>> | null
+    >()
+    const settledResults = await Promise.allSettled(
+      featuredTournaments.map(async (tid) => {
+        const official = this.resultsService
+          ? await this.resultsService.readTournamentResults(organizationId, tid)
+          : null
+        return [tid, official] as const
+      }),
+    )
+    for (const entry of settledResults) {
+      if (entry.status === 'fulfilled') {
+        officialByTournament.set(entry.value[0], entry.value[1])
+      }
+    }
 
     return {
       tournament: {
@@ -224,7 +244,13 @@ export class ExperienceService {
         mapPost(post, session?.userId),
       ),
       platformAnnouncements: platformPosts.map((post) => mapPost(post, session?.userId)),
-      focusMatches: featuredHomeMatches(matches).map((match) => mapMatch(match)),
+      focusMatches: homeFeatured.map((match) =>
+        mapResultMatch(
+          match,
+          officialByTournament.get(match.tournamentId) ?? null,
+          homeInferredRounds.get(match.id),
+        ),
+      ),
       teams: directoryTeams.map((team) => ({
         ...mapTeam(
           withSeasonTeamProfile(team, registrationByTeam.get(team.id)?.teamProfileSnapshot),
@@ -551,7 +577,10 @@ export class ExperienceService {
           },
           include: { ...matchSummaryInclude, stage: true, group: true, round: true },
         })
-        return matches.map((match) => mapResultMatch(match, context.official))
+        const inferredRounds = inferGroupRoundNames(matches)
+        return matches.map((match) =>
+          mapResultMatch(match, context.official, inferredRounds.get(match.id)),
+        )
       },
       { isolationLevel: 'RepeatableRead' },
     )
@@ -3600,7 +3629,7 @@ function mapMatch(
     stageName: match.stage?.name ?? null,
     stageType: match.stage?.type ?? null,
     groupName: match.group?.name ?? null,
-    roundName: fixtureRoundName(match) ?? fallbackRoundName ?? null,
+    roundName: fallbackRoundName || fixtureRoundName(match) || null,
   }
 }
 

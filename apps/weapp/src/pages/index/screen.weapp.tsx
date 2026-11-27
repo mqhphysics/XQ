@@ -32,7 +32,7 @@ import type {
   SearchResponse,
 } from '../../features/product/product.types'
 import { buildHomeHeroSlides, tournamentHeroSlides } from './home-announcements'
-import { alternatingColumns } from './home-feed-layout'
+import { balancedHomeFeedColumns } from './home-feed-layout'
 import {
   nativeAnnouncements,
   nativeFocusLabel,
@@ -624,14 +624,24 @@ export default function NativeHomeScreen() {
                 )}
                 {(feed?.items ?? home.posts).length ? (
                   <View className="native-home-feed">
-                    {alternatingColumns(
+                    {balancedHomeFeedColumns(
                       feed?.items ?? home.posts,
                       wide ? 3 : 2,
                       (post) => Boolean(post.imageUrl || post.imageUrls?.length),
                       (post) => {
                         const hasImg = Boolean(post.imageUrl || post.imageUrls?.length)
-                        const textLen = (post.title?.length ?? 0) * 1.4 + Math.min(90, post.body?.length ?? 0)
-                        return (hasImg ? 240 : 60) + textLen + (post.tags?.length ? 28 : 0)
+                        const titleLines = post.title ? Math.min(2, Math.max(1, Math.ceil(post.title.length / 10))) : 0
+                        const bodyLines = Math.min(4, Math.max(1, Math.ceil((post.body?.length ?? 0) / 13)))
+                        return (
+                          56 +
+                          (hasImg ? 216 : 0) +
+                          (titleLines ? titleLines * 38 + 12 : 0) +
+                          bodyLines * 34 +
+                          12 +
+                          (post.tags?.length ? 40 : 0) +
+                          52 +
+                          18
+                        )
                       },
                     ).map((posts, column) => (
                       <View className="native-home-feed__column" key={column}>

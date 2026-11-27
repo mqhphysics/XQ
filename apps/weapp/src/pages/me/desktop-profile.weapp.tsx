@@ -26,7 +26,10 @@ import { nativeWideWindow } from '../../features/native-navigation/viewport.logi
 import { openTeam } from '../../features/product/team-navigation.weapp'
 import stadiumLineart from '../../assets/home-visual/stadium-front-lineart.png'
 import { managedTeamIds } from './profile.logic'
-import { personalBackgroundUrl } from '../../features/managed-media/backgrounds.weapp'
+import {
+  personalBackgroundUrl,
+  useRetriableMediaSrc,
+} from '../../features/managed-media/backgrounds.weapp'
 import { NativePersonalCoverEditor } from '../../features/managed-media/personal-cover.weapp'
 import { nativeIdentityKinds } from './identity-panels.logic.weapp'
 import { openPlayer } from '../../features/product/player-navigation'
@@ -115,29 +118,20 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
   const [logoutBusy, setLogoutBusy] = useState(false)
   const [badge, setBadge] = useState<BadgePreferenceResponse | null>(null)
   const [cover, setCover] = useState<string | null>(null)
-  const [coverFailed, setCoverFailed] = useState(false)
-  const [coverRetryNonce, setCoverRetryNonce] = useState(0)
-  const coverLoadedRef = useRef(false)
+  const coverState = useRetriableMediaSrc(
+    user.coverUrl || cover ? personalBackgroundUrl(user.coverUrl || cover) : null,
+    personalBackgroundUrl(null),
+  )
   useEffect(() => {
-    setCoverFailed(false)
-    setCoverRetryNonce(0)
-    coverLoadedRef.current = false
-  }, [user.coverUrl, cover])
-  useEffect(() => {
-    const reload = () => {
-      if (coverLoadedRef.current) return
-      setCoverFailed(false)
-      setCoverRetryNonce((n) => n + 1)
-    }
+    const reload = () => coverState.retryNow()
     Taro.eventCenter.on(nativeMediaRefreshEvent, reload)
     return () => {
       Taro.eventCenter.off(nativeMediaRefreshEvent, reload)
     }
-  }, [])
+  }, [coverState.retryNow])
   useEffect(() => {
     let current = true
     setCover(null)
-    setCoverFailed(false)
     void request<{ backgroundUrl: string | null }>(
       `/media-assets/users/${encodeURIComponent(user.id)}/presentation`,
     )
@@ -323,19 +317,10 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
       >
         <Image
           className="native-profile-card__background"
-          src={(() => {
-            const url = personalBackgroundUrl(coverFailed ? null : user.coverUrl || cover)
-            if (!url || coverRetryNonce <= 0 || !/^https?:\/\//i.test(url)) return url
-            return `${url}${url.includes('?') ? '&' : '?'}_r=${coverRetryNonce}`
-          })()}
+          src={coverState.src}
           mode="aspectFill"
-          onLoad={() => {
-            coverLoadedRef.current = true
-          }}
-          onError={() => {
-            coverLoadedRef.current = false
-            setCoverFailed(true)
-          }}
+          onLoad={coverState.onLoad}
+          onError={coverState.onError}
         />
         <View className="native-profile-card__shade" />
         <Button
@@ -611,7 +596,6 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
           onClose={() => setBackground(false)}
           onSaved={(updated, url) => {
             setCover(url)
-            setCoverFailed(false)
             onUserChange(updated)
           }}
         />

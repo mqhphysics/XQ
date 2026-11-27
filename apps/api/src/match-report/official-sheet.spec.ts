@@ -27,8 +27,8 @@ test('OfficialSheetService reassembles chunked original PNG without downscaling 
   try {
     const pngBuffer = await sharp({
       create: {
-        width: 1200,
-        height: 900,
+        width: 900,
+        height: 1200,
         channels: 3,
         background: { r: 245, g: 248, b: 242 },
       },
@@ -136,8 +136,8 @@ test('OfficialSheetService reassembles chunked original PNG without downscaling 
     }
 
     const done = await service.completeUpload('Bearer x', MATCH_ID, UPLOAD_ID, '正面记录表', 'req-1')
-    assert.equal(done.sheet.width, 1200)
-    assert.equal(done.sheet.height, 900)
+    assert.equal(done.sheet.width, 900)
+    assert.equal(done.sheet.height, 1200)
     assert.equal(done.sheet.byteSize, pngBuffer.length)
     assert.equal(done.sheet.pageLabel, '正面记录表')
 
@@ -145,15 +145,47 @@ test('OfficialSheetService reassembles chunked original PNG without downscaling 
     assert.equal(readBack.mimeType, 'image/png')
     assert.ok(readBack.body.equals(pngBuffer))
 
+    // Landscape sheet automatically rotates to portrait (height > width) and supports silent AI 90°/180° fix
+    const landscapeBuffer = await sharp({
+      create: {
+        width: 1200,
+        height: 900,
+        channels: 3,
+        background: { r: 240, g: 244, b: 238 },
+      },
+    })
+      .jpeg({ quality: 92 })
+      .toBuffer()
     const directDone = await service.uploadDirectBuffer(
       'Bearer x',
       MATCH_ID,
-      pngBuffer,
-      '反面记录表',
+      landscapeBuffer,
+      '第2页',
       'req-direct',
     )
-    assert.equal(directDone.sheet.pageLabel, '反面记录表')
+    assert.equal(directDone.sheet.pageLabel, '第2页')
+    assert.equal(directDone.sheet.width, 900)
+    assert.equal(directDone.sheet.height, 1200)
     assert.equal(directDone.items.length, 2)
+
+    const prevKey = process.env.SHEET_AI_API_KEY
+    process.env.SHEET_AI_API_KEY = 'orient-key'
+    try {
+      service.setOrientationFetchForTest((async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ rotateClockwise: 180 }) } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )) as typeof fetch)
+      const rotated = await service.verifyAndFixOrientationSilently(directDone.sheet.id)
+      assert.equal(rotated, true)
+      const staleFileServed = await service.readMediaFile(directDone.sheet.id, directDone.sheet.fileName)
+      assert.ok(staleFileServed.body.length > 0)
+    } finally {
+      if (prevKey === undefined) delete process.env.SHEET_AI_API_KEY
+      else process.env.SHEET_AI_API_KEY = prevKey
+    }
 
     const afterDelete = await service.deleteSheet('Bearer x', MATCH_ID, done.sheet.id, 'req-2')
     assert.equal(afterDelete.items.length, 1)
@@ -314,9 +346,25 @@ test('OfficialSheetAiService calls DeepSeek with thinking disabled, supports def
                   {
                     kind: 'GOAL',
                     side: 'HOME',
-                    minute: '18',
+                    minute: "12'27",
                     addedMinute: '',
                     playerId: '00000000-0000-4000-8000-000000000101',
+                    relatedPlayerId: '',
+                  },
+                  {
+                    kind: 'YELLOW_CARD',
+                    side: 'AWAY',
+                    minute: '16',
+                    addedMinute: '5',
+                    playerId: '00000000-0000-4000-8000-000000000201',
+                    relatedPlayerId: '',
+                  },
+                  {
+                    kind: 'GOAL',
+                    side: 'AWAY',
+                    minute: '30',
+                    addedMinute: '2',
+                    playerId: '00000000-0000-4000-8000-000000000201',
                     relatedPlayerId: '',
                   },
                 ],
@@ -347,6 +395,12 @@ test('OfficialSheetAiService calls DeepSeek with thinking disabled, supports def
     assert.deepEqual((requestBody as Record<string, unknown> | null)?.thinking, { type: 'disabled' })
     assert.equal(done.result?.homeScore, 2)
     assert.deepEqual(done.result?.homeStarters, ['00000000-0000-4000-8000-000000000101'])
+    assert.equal(done.result?.events[0]?.minute, '12')
+    assert.equal(done.result?.events[0]?.addedMinute, '')
+    assert.equal(done.result?.events[1]?.minute, '16')
+    assert.equal(done.result?.events[1]?.addedMinute, '')
+    assert.equal(done.result?.events[2]?.minute, '30')
+    assert.equal(done.result?.events[2]?.addedMinute, '2')
     assert.equal(done.result?.penaltyKicks.length, 1)
 
     const deferred = await ai.deferJob('Bearer x', MATCH_ID, started.jobId)
