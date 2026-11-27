@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { BeginOfficialSheetUploadDto } from '../models/BeginOfficialSheetUploadDto';
 import type { CompleteOfficialSheetUploadDto } from '../models/CompleteOfficialSheetUploadDto';
+import type { ImportOfficialSheetFromUrlDto } from '../models/ImportOfficialSheetFromUrlDto';
 import type { OfficialSheetAiJobDto } from '../models/OfficialSheetAiJobDto';
 import type { OfficialSheetChunkAckDto } from '../models/OfficialSheetChunkAckDto';
 import type { OfficialSheetChunkDto } from '../models/OfficialSheetChunkDto';
@@ -107,6 +108,48 @@ export class OfficialSheetsService {
             },
             body: requestBody,
             mediaType: 'application/json',
+        });
+    }
+    /**
+     * 从微信云存储临时链接高速拉取并保存四官表原图
+     * @param matchId
+     * @param requestBody
+     * @returns OfficialSheetCompleteResponseDto
+     * @throws ApiError
+     */
+    public static matchOfficialSheetsControllerImportFromUrl(
+        matchId: string,
+        requestBody: ImportOfficialSheetFromUrlDto,
+    ): CancelablePromise<OfficialSheetCompleteResponseDto> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/matches/{matchId}/official-sheets/from-url',
+            path: {
+                'matchId': matchId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * 单次二进制表单直传四官表原图
+     * @param matchId
+     * @param formData
+     * @returns OfficialSheetCompleteResponseDto
+     * @throws ApiError
+     */
+    public static matchOfficialSheetsControllerDirectUpload(
+        matchId: string,
+        formData: CompleteOfficialSheetUploadDto,
+    ): CancelablePromise<OfficialSheetCompleteResponseDto> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/matches/{matchId}/official-sheets/direct',
+            path: {
+                'matchId': matchId,
+            },
+            formData: formData,
+            mediaType: 'multipart/form-data',
         });
     }
     /**

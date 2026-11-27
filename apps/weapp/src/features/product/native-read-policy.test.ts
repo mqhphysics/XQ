@@ -27,9 +27,12 @@ test('native snapshot persistence excludes inboxes, private directory, auth and 
     assert.equal(nativePersistedPath(path), false)
   for (const path of [
     '/public/home',
+    '/public/schedule',
     '/public/posts/id',
     '/public/players/id?tournamentId=season',
     '/public/teams/id/dashboard',
+    '/me/team-preferences',
+    '/me/player-follows',
   ])
     assert.equal(nativePersistedPath(path), true)
 })

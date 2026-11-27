@@ -28,6 +28,16 @@ export function nativeMatchStage(match: MatchSummary) {
     match.stageName || match.stageType || (match.roundName?.includes('小组') ? '小组赛' : '淘汰赛')
   )
 }
+export function tbdMatchStageRank(match: MatchSummary): number {
+  const label = `${match.roundName || ''} ${match.title || ''} ${match.stageName || ''}`
+  if (/小组|group/i.test(label) || match.stageType === 'GROUP') return 10
+  if (/十六强|1\/8决赛/.test(label)) return 20
+  if (/八强|1\/4决赛/.test(label)) return 30
+  if (/半决赛/.test(label)) return 40
+  if (/三四名|季军/.test(label)) return 50
+  if (/决赛/.test(label)) return 60
+  return 90
+}
 export function nativeScheduleDayGroups(
   matches: MatchSummary[],
   filter: NativeScheduleFilter,
@@ -97,7 +107,14 @@ export function filterNativeSchedule(
       return true
     })
     .sort((a, b) => {
-      if (!a.scheduledStartAt) return b.scheduledStartAt ? 1 : 0
+      if (!a.scheduledStartAt && !b.scheduledStartAt) {
+        return (
+          tbdMatchStageRank(a) - tbdMatchStageRank(b) ||
+          String(a.tournamentId).localeCompare(String(b.tournamentId)) ||
+          String(a.matchCode || a.id).localeCompare(String(b.matchCode || b.id))
+        )
+      }
+      if (!a.scheduledStartAt) return 1
       if (!b.scheduledStartAt) return -1
       return (
         (Date.parse(a.scheduledStartAt) - Date.parse(b.scheduledStartAt)) *

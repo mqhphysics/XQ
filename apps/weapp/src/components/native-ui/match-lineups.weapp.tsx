@@ -58,11 +58,21 @@ export function NativePlayerPortrait({
     </View>
   )
 }
-export function NativeLineups({ match }: { match: MatchExperienceResponse }) {
+export function NativeLineups({
+  match,
+  guideMode = false,
+}: {
+  match: MatchExperienceResponse
+  guideMode?: boolean
+}) {
   const [officials, setOfficials] = useState<
     Array<{ role: string; displayName: string; playerId: string | null; userId?: string | null }>
   >(match.officials || [])
   useEffect(() => {
+    if (guideMode) {
+      setOfficials(match.officials || [])
+      return
+    }
     let active = true
     void request<{ items: typeof officials }>(
       `/public/matches/${encodeURIComponent(match.id)}/referee-people`,
@@ -74,7 +84,7 @@ export function NativeLineups({ match }: { match: MatchExperienceResponse }) {
     return () => {
       active = false
     }
-  }, [match.id])
+  }, [match.id, guideMode, match.officials])
   const [selected, setSelected] = useState<Player | null>(null)
   const sides = [match.homeTeam, match.awayTeam].map((team, side) => {
     const lineup = match.lineups.find((item) => item.team.id === team?.id)
@@ -219,15 +229,17 @@ export function NativeLineups({ match }: { match: MatchExperienceResponse }) {
           title={`${selected.displayName}${selected.shirtNumber ? ` · ${selected.shirtNumber}号` : ''}`}
           onClose={() => setSelected(null)}
           footer={
-            <Button
-              className="native-button"
-              onClick={() => {
-                void openPlayer(selected.id, match.tournamentId)
-                setSelected(null)
-              }}
-            >
-              球员档案
-            </Button>
+            guideMode ? undefined : (
+              <Button
+                className="native-button"
+                onClick={() => {
+                  void openPlayer(selected.id, match.tournamentId)
+                  setSelected(null)
+                }}
+              >
+                球员档案
+              </Button>
+            )
           }
         >
           <Text className="native-note">

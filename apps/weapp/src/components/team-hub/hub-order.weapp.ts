@@ -9,7 +9,7 @@ let remoteOrderEnabled: boolean | null = null
 
 const storageKey = () => `${STORAGE_PREFIX}:${readSession()?.user.id ?? 'guest'}`
 
-function readLocalOrder(): HubOrderKey[] {
+export function readLocalNativeHubOrder(): HubOrderKey[] {
   try {
     return parseHubOrderText(Taro.getStorageSync<string>(storageKey()) || null)
   } catch {
@@ -26,7 +26,7 @@ function writeLocalOrder(order: HubOrderKey[]) {
 }
 
 export async function loadNativeHubOrder(): Promise<HubOrderKey[]> {
-  const local = readLocalOrder()
+  const local = readLocalNativeHubOrder()
   if (!readSession() || remoteOrderEnabled === false) return local
   try {
     const remote = await request<{ items?: unknown }>('/me/hub-strip-order')

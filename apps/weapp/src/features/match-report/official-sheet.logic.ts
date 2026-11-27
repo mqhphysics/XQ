@@ -1,4 +1,4 @@
-export const OFFICIAL_SHEET_CHUNK_BYTES = 49_152
+export const OFFICIAL_SHEET_CHUNK_BYTES = 65_536
 export const OFFICIAL_SHEET_MAX_BYTES = 26_214_400
 
 export function officialSheetChunkPlan(totalBytes: number, chunkBytes = OFFICIAL_SHEET_CHUNK_BYTES) {

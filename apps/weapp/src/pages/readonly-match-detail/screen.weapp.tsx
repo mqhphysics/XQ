@@ -33,6 +33,7 @@ import {
   productRepository,
   resolveMediaUrl,
   peekNativeProduct,
+  subscribeProductUpdates,
 } from '../../features/product/product.repository'
 import { NativeDetailActiveContext } from '../../features/native-navigation/detail-context.weapp'
 import { useNativeMatchInterest } from '../../features/recommendation/match-interest.weapp'
@@ -97,9 +98,8 @@ export default function NativeMatchScreen({
   useEffect(() => {
     if (technical) void openTechnical()
   }, [technical, openTechnical])
-  const cachedMatch = peekNativeProduct<MatchExperienceResponse>(
-    `/public/matches/${encodeURIComponent(matchId)}/experience`,
-  )
+  const matchPath = `/public/matches/${encodeURIComponent(matchId)}/experience`
+  const cachedMatch = peekNativeProduct<MatchExperienceResponse>(matchPath)
   const [state, setState] = useNativeRouteState<State>(
     'match-data',
     cachedMatch ? { phase: 'ready', match: cachedMatch } : { phase: 'loading' },
@@ -143,10 +143,23 @@ export default function NativeMatchScreen({
   }, true)
   useEffect(() => {
     if (!technical) void load()
+    const unsubscribe = technical
+      ? undefined
+      : subscribeProductUpdates(
+          (path) => path === matchPath,
+          () => {
+            const fresh = peekNativeProduct<MatchExperienceResponse>(matchPath)
+            if (fresh) {
+              setState({ phase: 'ready', match: fresh })
+              setRefreshError('')
+            }
+          },
+        )
     return () => {
       requestSequence.current++
+      unsubscribe?.()
     }
-  }, [load, technical])
+  }, [load, technical, matchPath])
   if (technical)
     return (
       <PublicShell active="schedule" showBack>
@@ -271,11 +284,13 @@ export function NativeMatchContent({
             <Text>
               {scored
                 ? `${match.homeScore} : ${match.awayScore}`
-                : match.status === 'FINISHED'
-                  ? '— : —'
-                  : match.scheduledStartAt
-                    ? formatTime(match.scheduledStartAt)
-                    : '待定'}
+                : effectiveStatus === 'LIVE'
+                  ? '0 : 0'
+                  : effectiveStatus === 'FINISHED'
+                    ? '— : —'
+                    : match.scheduledStartAt
+                      ? formatTime(match.scheduledStartAt)
+                      : '待定'}
             </Text>
             {(match.homePenaltyScore !== null || match.awayPenaltyScore !== null) && (
               <Text className="native-match-penalty">
@@ -342,7 +357,7 @@ export function NativeMatchContent({
         pages={[
           <NativeRatings match={match} onUpdated={onUpdated} guideMode={guideMode} />,
           <NativeEvents match={match} active={tab === 'events'} guideMode={guideMode} />,
-          <NativeLineups match={match} />,
+          <NativeLineups match={match} guideMode={guideMode} />,
         ]}
       />
     </View>
@@ -698,7 +713,7 @@ function NativeRatings({
   const scope = `match-comment:${match.id}`
   const [body, setBody] = useState(() => (guideMode ? '' : readNativeDraft(scope, '')))
   const lock = useRef(false)
-  const commentsEnabled = !guideMode && nativeWriteEnabled('matchComments')
+  const commentsEnabled = nativeWriteEnabled('matchComments')
   useEffect(() => {
     measureNativeContent()
   }, [error])
@@ -710,20 +725,65 @@ function NativeRatings({
     setBody('')
     if (!guideMode) clearNativeDraft(scope)
   }
-  useNativeLeaveProtection(commentsEnabled && Boolean(body.trim()), busy, clearBody, true)
+  useNativeLeaveProtection(!guideMode && commentsEnabled && Boolean(body.trim()), busy, clearBody, true)
+  const applyLocalReview = (stars: number | undefined, commentBody: string | null) => {
+    const prev = match.reviews
+    const nextStars = stars && !saved ? stars : undefined
+    const nextCount = nextStars ? prev.ratingCount + 1 : prev.ratingCount
+    const prevTotal =
+      prev.averageRating !== null ? prev.averageRating * prev.ratingCount : 0
+    const nextAverage = nextStars
+      ? Math.round(((prevTotal + nextStars) / nextCount) * 10) / 10
+      : prev.averageRating
+    const counts = new Map<number, number>(
+      [5, 4, 3, 2, 1].map((n) => [
+        n,
+        prev.ratingDistribution?.find((item) => item.rating === n)?.count || 0,
+      ]),
+    )
+    if (nextStars) counts.set(nextStars, (counts.get(nextStars) || 0) + 1)
+    const session = readSession()
+    const nextComments = commentBody
+      ? [
+          {
+            id: `guide-comment-${Date.now()}`,
+            rating: nextStars || saved || rating || 5,
+            body: commentBody,
+            createdAt: new Date().toISOString(),
+            author: {
+              id: session?.user.id || 'guide-viewer',
+              displayName: session?.user.displayName || '我',
+              verificationLevel: session?.user.verificationLevel || 'VERIFIED',
+              avatarUrl: session?.user.avatarUrl || null,
+              messageable: false,
+              official: false,
+            },
+          },
+          ...prev.comments,
+        ]
+      : prev.comments
+    onUpdated({
+      ...match,
+      reviews: {
+        averageRating: nextAverage,
+        ratingCount: nextCount,
+        ratingDistribution: [5, 4, 3, 2, 1].map((n) => ({
+          rating: n,
+          count: counts.get(n) || 0,
+        })),
+        viewerReview: nextStars
+          ? { rating: nextStars, body: commentBody }
+          : prev.viewerReview,
+        comments: nextComments,
+      },
+    })
+  }
   const submit = async () => {
     if (!rating || busy || lock.current || saved || !finished) return
+    const text = commentsEnabled ? body.trim() : ''
     if (guideMode) {
-      onUpdated({
-        ...match,
-        reviews: {
-          ...match.reviews,
-          averageRating: rating,
-          ratingCount: match.reviews.ratingCount + 1,
-          viewerReview: { rating, body: null },
-        },
-      })
-      void Taro.showToast({ title: '引导内评分仅作本地体验', icon: 'none' })
+      applyLocalReview(rating, text || null)
+      if (text) clearBody()
       return
     }
     if (!readSession()) {
@@ -734,7 +794,6 @@ function NativeRatings({
     lock.current = true
     setError('')
     try {
-      const text = commentsEnabled ? body.trim() : ''
       onUpdated(await productRepository.reviewMatch(match.id, rating, text || undefined))
       if (text) clearBody()
       void Taro.showToast({ title: '评分已保存', icon: 'success' })
@@ -747,6 +806,13 @@ function NativeRatings({
   }
   const comment = async () => {
     if (lock.current || !body.trim() || !finished) return
+    if (guideMode) {
+      applyLocalReview(!saved && rating ? rating : undefined, body.trim())
+      clearBody()
+      await Taro.hideKeyboard().catch(() => {})
+      void Taro.showToast({ title: '已记录本次体验评论', icon: 'none' })
+      return
+    }
     lock.current = true
     setBusy(true)
     setError('')
@@ -832,10 +898,10 @@ function NativeRatings({
           <Text className="native-note">比赛结束后可以评分</Text>
         )}
       </View>
-      <NativeMatchCheckin matchId={match.id} />
+      <NativeMatchCheckin matchId={match.id} guideMode={guideMode} />
       <View className="native-review-card">
         <Text className="native-match-section-title">评论</Text>
-        {commentsEnabled && finished && readSession() && (
+        {commentsEnabled && finished && (guideMode || readSession()) && (
           <NativeSocialInput
             value={body}
             onChange={changeBody}

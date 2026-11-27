@@ -24,7 +24,11 @@ import { useNativeCurrentUser } from '../../features/product/current-user.weapp'
 import { managedTeamIds } from '../me/profile.logic'
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
-import { productRepository, peekNativeProduct } from '../../features/product/product.repository'
+import {
+  productRepository,
+  peekNativeProduct,
+  subscribeProductUpdates,
+} from '../../features/product/product.repository'
 import { loadNativeTeamDashboard } from '../../features/product/entity-tournaments.weapp'
 import { openPlayer } from '../../features/product/player-navigation'
 import { openTeam } from '../../features/product/team-navigation'
@@ -42,16 +46,21 @@ const wideTabs = ['动态与赛程', '球员与数据', '资料与转会']
 export default function NativeTeamScreen({
   teamId: suppliedTeam,
   tournamentId: suppliedTournament,
+  initialPrefs = null,
   compact = false,
-}: { teamId?: string | undefined; tournamentId?: string | undefined; compact?: boolean } = {}) {
+}: {
+  teamId?: string | undefined
+  tournamentId?: string | undefined
+  initialPrefs?: TeamPreferencesResponse | null | undefined
+  compact?: boolean
+} = {}) {
   const params = getCurrentInstance().router?.params
   const teamId = suppliedTeam || params?.teamId || '',
     tournamentId = suppliedTournament || params?.tournamentId || ''
+  const dashboardPath = `/public/teams/${encodeURIComponent(teamId)}/dashboard${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`
   const [data, setData] = useNativeRouteState<TeamDashboardResponse | null>(
     'team-data',
-    peekNativeProduct<TeamDashboardResponse>(
-      `/public/teams/${encodeURIComponent(teamId)}/dashboard${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`,
-    ) || null,
+    peekNativeProduct<TeamDashboardResponse>(dashboardPath) || null,
   )
   const [tab, setTab] = useNativeRouteState('team-tab-v2', 0)
   const [wideTab, setWideTab] = useNativeRouteState('team-tab-wide', 0)
@@ -79,10 +88,21 @@ export default function NativeTeamScreen({
   useNativeRefreshTask(load, true)
   useEffect(() => {
     void load()
+    const unsubscribe = subscribeProductUpdates(
+      (path) => path === dashboardPath,
+      () => {
+        const fresh = peekNativeProduct<TeamDashboardResponse>(dashboardPath)
+        if (fresh) {
+          setData(fresh)
+          Taro.nextTick(measureNativeContent)
+        }
+      },
+    )
     return () => {
       loadSequence.current++
+      unsubscribe()
     }
-  }, [load])
+  }, [load, dashboardPath, setData])
   return (
     <PublicShell active="team" showBack tournamentId={tournamentId} nativeBackTitle="球队详情">
       {!data && !error && <DataState kind="loading" title="正在读取球队档案" />}
@@ -99,6 +119,7 @@ export default function NativeTeamScreen({
           <TeamActions
             data={data}
             compact={compact}
+            initialPrefs={initialPrefs}
             onManage={
               canManage
                 ? () => {
@@ -134,6 +155,7 @@ export default function NativeTeamScreen({
                 matches={[...data.recentMatches, ...data.upcomingMatches]}
                 active={wide ? wideTab === 0 : tab === 0}
                 wide={wide}
+                compact={compact}
                 emptyText="暂无已公布赛程"
                 perspectiveTeamIds={perspectiveTeamIds}
               />
@@ -184,28 +206,6 @@ export default function NativeTeamScreen({
             )
             const facts = (
               <>
-                {Boolean(data.honors?.length) && (
-                  <>
-                    <Text className="native-profile-section-title">荣誉记录</Text>
-                    <View className="native-team-honors">
-                      {data.honors!.map((honor) => (
-                        <View
-                          className={`native-team-honor native-team-honor--${honor.place.toLowerCase()}`}
-                          key={`${honor.tournamentId}:${honor.place}`}
-                        >
-                          <View
-                            className={`native-trophy-icon native-trophy-icon--${honor.place.toLowerCase()}`}
-                            aria-hidden
-                          />
-                          <View className="native-team-honor__copy">
-                            <Text className="native-team-honor__label">{honor.label}</Text>
-                            <Text className="native-team-honor__cup">{honor.tournamentName}</Text>
-                          </View>
-                        </View>
-                      ))}
-                    </View>
-                  </>
-                )}
                 {Boolean(data.constituentColleges?.length) && (
                   <>
                     <Text className="native-profile-section-title">联队组成学院</Text>
@@ -311,6 +311,28 @@ export default function NativeTeamScreen({
                 </Text>
                 <Text className="native-profile-section-title">人员变动</Text>
                 <Text className="native-profile-copy">暂无已登记的公开人员变动记录</Text>
+                {Boolean(data.honors?.length) && (
+                  <>
+                    <Text className="native-profile-section-title">荣誉记录</Text>
+                    <View className="native-team-honors">
+                      {data.honors!.map((honor) => (
+                        <View
+                          className={`native-team-honor native-team-honor--${honor.place.toLowerCase()}`}
+                          key={`${honor.tournamentId}:${honor.place}`}
+                        >
+                          <View
+                            className={`native-trophy-icon native-trophy-icon--${honor.place.toLowerCase()}`}
+                            aria-hidden
+                          />
+                          <View className="native-team-honor__copy">
+                            <Text className="native-team-honor__label">{honor.label}</Text>
+                            <Text className="native-team-honor__cup">{honor.tournamentName}</Text>
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  </>
+                )}
               </>
             )
             if (wide)
@@ -369,13 +391,19 @@ export default function NativeTeamScreen({
 function TeamActions({
   data,
   compact,
+  initialPrefs = null,
   onManage,
 }: {
   data: TeamDashboardResponse
   compact: boolean
+  initialPrefs?: TeamPreferencesResponse | null | undefined
   onManage?: (() => void) | undefined
 }) {
-  const [prefs, setPrefs] = useState<TeamPreferencesResponse | null>(null),
+  const [prefs, setPrefs] = useState<TeamPreferencesResponse | null>(
+      () =>
+        initialPrefs ??
+        (readSession() ? peekNativeProduct<TeamPreferencesResponse>('/me/team-preferences') || null : null),
+    ),
     [relation, setRelation] = useState<TeamRelationshipResponse | null>(null)
   const [busy, setBusy] = useState(false),
     [join, setJoin] = useState(false),
@@ -385,10 +413,12 @@ function TeamActions({
     [retry, setRetry] = useState(0)
   const positions = ['GOALKEEPER', 'DEFENDER', 'MIDFIELDER', 'FORWARD']
   useEffect(() => {
+    if (initialPrefs) setPrefs(initialPrefs)
+  }, [initialPrefs])
+  useEffect(() => {
     let current = true
     if (readSession()) {
       setRelationshipError('')
-      setPrefs(null)
       setRelation(null)
       void productRepository
         .getTeamPreferences()
@@ -505,7 +535,7 @@ function TeamActions({
                 : prefs?.followedTeams.some((team) => team.id === data.team.id)
                   ? '已关注'
                   : readSession() && !prefs
-                    ? '读取关注状态…'
+                    ? '读取中…'
                     : '关注球队'}
             </Button>
             {onManage ? (
@@ -527,7 +557,7 @@ function TeamActions({
                   : relation?.application?.status === 'PENDING'
                     ? '申请中'
                     : readSession() && !relation
-                      ? '读取成员状态…'
+                      ? '读取中…'
                       : '申请加入'}
               </Button>
             )}

@@ -14,8 +14,11 @@ import {
   Query,
   Req,
   Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common'
-import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
+import { FileInterceptor } from '@nestjs/platform-express'
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
 import type { Response } from 'express'
 
 import { AuthService } from '../auth/auth.service'
@@ -25,6 +28,8 @@ import { parseVariantWidth, resizeMedia } from '../media/media-variant'
 import {
   BeginOfficialSheetUploadDto,
   CompleteOfficialSheetUploadDto,
+  ImportOfficialSheetFromUrlDto,
+  MAX_OFFICIAL_SHEET_BYTES,
   OfficialSheetAiJobDto,
   OfficialSheetChunkAckDto,
   OfficialSheetChunkDto,
@@ -102,6 +107,46 @@ export class MatchOfficialSheetsController {
       matchId,
       uploadId,
       body.pageLabel,
+      getRequestId(request),
+    )
+  }
+
+  @Post('from-url')
+  @HttpCode(200)
+  @ApiBody({ type: ImportOfficialSheetFromUrlDto })
+  @ApiOkResponse({ type: OfficialSheetCompleteResponseDto })
+  @ApiOperation({ summary: '从微信云存储临时链接高速拉取并保存四官表原图' })
+  importFromUrl(
+    @Headers('authorization') authorization: string | undefined,
+    @Param('matchId', ParseUUIDPipe) matchId: string,
+    @Body() body: ImportOfficialSheetFromUrlDto,
+    @Req() request: RequestWithId,
+  ) {
+    return this.sheets.importFromCloudUrl(authorization, matchId, body, getRequestId(request))
+  }
+
+  @Post('direct')
+  @HttpCode(200)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_OFFICIAL_SHEET_BYTES, files: 1 },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiOkResponse({ type: OfficialSheetCompleteResponseDto })
+  @ApiOperation({ summary: '单次二进制表单直传四官表原图' })
+  directUpload(
+    @Headers('authorization') authorization: string | undefined,
+    @Param('matchId', ParseUUIDPipe) matchId: string,
+    @UploadedFile() file: { buffer?: Buffer } | undefined,
+    @Body() body: CompleteOfficialSheetUploadDto,
+    @Req() request: RequestWithId,
+  ) {
+    return this.sheets.uploadDirectBuffer(
+      authorization,
+      matchId,
+      file?.buffer,
+      body?.pageLabel,
       getRequestId(request),
     )
   }

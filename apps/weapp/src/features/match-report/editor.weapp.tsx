@@ -307,6 +307,10 @@ export function NativeMatchReportDialog({
     [starters, setStarters] = useState<{ HOME: string[]; AWAY: string[] }>({
       HOME: [],
       AWAY: [],
+    }),
+    [defaultStarters, setDefaultStarters] = useState<{ HOME: string[]; AWAY: string[] }>({
+      HOME: [],
+      AWAY: [],
     })
   const penaltyState = fields
     ? penaltyFieldState(Boolean(workspace?.isKnockout), fields)
@@ -331,17 +335,42 @@ export function NativeMatchReportDialog({
       } satisfies Draft)
   }
   const load = async (clear = false) => {
+    const confirmedSide = (
+      matchSource: MatchExperienceResponse,
+      teamId: string,
+      rosterIds: Set<string>,
+    ) => {
+      const lineup = matchSource.lineups.find((l) => l.team.id === teamId)
+      if (!lineup || lineup.lineupSource === 'TEAM_DEFAULT') return []
+      return lineup.players
+        .filter((p) => p.starter && rosterIds.has(p.id))
+        .map((p) => p.id)
+        .slice(0, 8)
+    }
+    const defaultSide = (
+      matchSource: MatchExperienceResponse,
+      teamId: string,
+      rosterIds: Set<string>,
+    ) => {
+      const lineup = matchSource.lineups.find((l) => l.team.id === teamId)
+      if (!lineup || lineup.lineupSource !== 'TEAM_DEFAULT') return []
+      return lineup.players
+        .filter((p) => p.starter && rosterIds.has(p.id))
+        .map((p) => p.id)
+        .slice(0, 8)
+    }
     if (isGuide && guideWorkspace && initialMatch) {
       setMatch(initialMatch)
       setWorkspace(guideWorkspace)
-      const initSide = (teamId: string, rosterIds: Set<string>) =>
-        (initialMatch.lineups.find((l) => l.team.id === teamId)?.players ?? [])
-          .filter((p) => p.starter && rosterIds.has(p.id))
-          .map((p) => p.id)
-          .slice(0, 8)
+      const homeIds = new Set(guideWorkspace.homeTeam.players.map((p) => p.id))
+      const awayIds = new Set(guideWorkspace.awayTeam.players.map((p) => p.id))
       setStarters({
-        HOME: initSide(guideWorkspace.homeTeam.id, new Set(guideWorkspace.homeTeam.players.map((p) => p.id))),
-        AWAY: initSide(guideWorkspace.awayTeam.id, new Set(guideWorkspace.awayTeam.players.map((p) => p.id))),
+        HOME: confirmedSide(initialMatch, guideWorkspace.homeTeam.id, homeIds),
+        AWAY: confirmedSide(initialMatch, guideWorkspace.awayTeam.id, awayIds),
+      })
+      setDefaultStarters({
+        HOME: defaultSide(initialMatch, guideWorkspace.homeTeam.id, homeIds),
+        AWAY: defaultSide(initialMatch, guideWorkspace.awayTeam.id, awayIds),
       })
       setFields(initial(initialMatch, guideWorkspace))
       setError('')
@@ -362,20 +391,21 @@ export function NativeMatchReportDialog({
     setStartersTouched(false)
     try {
       const [matchData, loadedWs] = await Promise.all([
-        productRepository.getMatch(matchId, true),
+        initialMatch ? Promise.resolve(initialMatch) : productRepository.getMatch(matchId, true),
         nativeReportApi.load(matchId),
       ])
       setMatch(matchData)
       let ws = loadedWs
       setWorkspace(ws)
-      const initSide = (teamId: string, rosterIds: Set<string>) =>
-        (matchData.lineups.find((l) => l.team.id === teamId)?.players ?? [])
-          .filter((p) => p.starter && rosterIds.has(p.id))
-          .map((p) => p.id)
-          .slice(0, 8)
+      const homeIds = new Set(ws.homeTeam.players.map((p) => p.id))
+      const awayIds = new Set(ws.awayTeam.players.map((p) => p.id))
       setStarters({
-        HOME: initSide(ws.homeTeam.id, new Set(ws.homeTeam.players.map((p) => p.id))),
-        AWAY: initSide(ws.awayTeam.id, new Set(ws.awayTeam.players.map((p) => p.id))),
+        HOME: confirmedSide(matchData, ws.homeTeam.id, homeIds),
+        AWAY: confirmedSide(matchData, ws.awayTeam.id, awayIds),
+      })
+      setDefaultStarters({
+        HOME: defaultSide(matchData, ws.homeTeam.id, homeIds),
+        AWAY: defaultSide(matchData, ws.awayTeam.id, awayIds),
       })
       let draft: Draft | undefined = key ? Taro.getStorageSync<Draft>(key) : undefined
       if (clear) {
@@ -781,24 +811,46 @@ export function NativeMatchReportDialog({
                 })()}
             </>
           )}
-          <View className="native-report-starters">
+          <View className={`native-report-starters${startersOpen ? ' is-open' : ''}`}>
             <Button
-              className="native-button native-report-starters__toggle"
+              className="native-report-starters__toggle"
               disabled={busy || waiting}
               onClick={() => setStartersOpen((value) => !value)}
             >
-              {`首发名单勾选（选填 · 主 ${starters.HOME.length}/8 · 客 ${starters.AWAY.length}/8）${startersOpen ? ' ▴' : ' ▾'}`}
+              <Text className="native-report-starters__toggle-text">
+                {`首发名单勾选（选填 · 主 ${starters.HOME.length}/8 · 客 ${starters.AWAY.length}/8）`}
+              </Text>
+              <View className={`native-select__chevron${startersOpen ? ' is-open' : ''}`} />
             </Button>
             {startersOpen && (
               <>
                 {(['HOME', 'AWAY'] as const).map((side) => {
                   const team = side === 'HOME' ? workspace.homeTeam : workspace.awayTeam
                   const selectedIds = starters[side]
+                  const presetIds = defaultStarters[side]
                   return (
                     <View className="native-report-starters__team" key={side}>
-                      <Text className="native-report-starters__team-title">
-                        {team.name}（已选 {selectedIds.length}/8 人）
-                      </Text>
+                      <View className="native-report-starters__team-head">
+                        <Text className="native-report-starters__team-title">
+                          {team.name}（已选 {selectedIds.length}/8 人）
+                        </Text>
+                        {presetIds.length > 0 && selectedIds.length === 0 && (
+                          <Button
+                            className="native-button native-report-starters__preset"
+                            disabled={busy || waiting}
+                            onClick={() => {
+                              setStartersTouched(true)
+                              setDirty(true)
+                              setStarters((prev) => ({
+                                ...prev,
+                                [side]: presetIds.slice(0, 8),
+                              }))
+                            }}
+                          >
+                            带入常用首发
+                          </Button>
+                        )}
+                      </View>
                       <View className="native-report-starters__chips">
                         {team.players.map((player) => {
                           const picked = selectedIds.includes(player.id)

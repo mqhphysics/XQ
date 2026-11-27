@@ -1,3 +1,4 @@
+import type { TechnicalWorkspace } from '../../features/technical-statistics/repository.weapp'
 import type { WriteMatchReportDto } from '../../../../../packages/api-client/src/generated/index'
 import type { MatchLivePhase } from '../../features/readonly-match/live-status.logic'
 import type { MatchClockSnapshot } from '../../features/readonly-match/clock.logic.weapp'
@@ -45,7 +46,9 @@ export interface GuideMatchState {
   }>
   homeStarters: string[]
   awayStarters: string[]
+  startersConfirmed: boolean
   events: GuideEventItem[]
+  reviews: MatchExperienceResponse['reviews']
   step: number
   completed: boolean
 }
@@ -53,6 +56,7 @@ export interface GuideMatchState {
 export const GUIDE_STREAM_URL = 'https://live.xiaoqiu.cn/match'
 export const GUIDE_TOURNAMENT_ID = 'guide-tournament-jisuanji'
 export const GUIDE_MATCH_ID = 'guide-match-01'
+export const GUIDE_TECHNICAL_STORAGE_KEY = 'xiaoqiu:guide-technical:v1'
 
 export const GUIDE_STEPS: GuideStepMeta[] = [
   {
@@ -85,7 +89,7 @@ export const GUIDE_STEPS: GuideStepMeta[] = [
   },
 ]
 
-const HOME_PLAYERS = [
+export const HOME_PLAYERS = [
   { id: 'gh-1', displayName: '陈思远', shirtNumber: '1', position: 'GOALKEEPER' },
   { id: 'gh-2', displayName: '林嘉豪', shirtNumber: '4', position: 'DEFENDER' },
   { id: 'gh-3', displayName: '周子轩', shirtNumber: '5', position: 'DEFENDER' },
@@ -98,7 +102,7 @@ const HOME_PLAYERS = [
   { id: 'gh-10', displayName: '郑博闻', shirtNumber: '14', position: 'DEFENDER' },
 ] as const
 
-const AWAY_PLAYERS = [
+export const AWAY_PLAYERS = [
   { id: 'ga-1', displayName: '杨晨曦', shirtNumber: '1', position: 'GOALKEEPER' },
   { id: 'ga-2', displayName: '许嘉诚', shirtNumber: '3', position: 'DEFENDER' },
   { id: 'ga-3', displayName: '孙宇凡', shirtNumber: '5', position: 'DEFENDER' },
@@ -136,7 +140,15 @@ export function createInitialGuideMatch(): GuideMatchState {
     penaltyKicks: [],
     homeStarters: HOME_PLAYERS.slice(0, 8).map((p) => p.id),
     awayStarters: AWAY_PLAYERS.slice(0, 8).map((p) => p.id),
+    startersConfirmed: false,
     events: [],
+    reviews: {
+      averageRating: null,
+      ratingCount: 0,
+      ratingDistribution: [],
+      viewerReview: null,
+      comments: [],
+    },
     step: 0,
     completed: false,
   }
@@ -147,6 +159,7 @@ export type GuideAction =
   | { type: 'SET_PHASE'; phase: MatchLivePhase; nowIso?: string }
   | { type: 'SET_STARTED_AT'; startedAt: string }
   | { type: 'SET_STREAM'; url: string | null }
+  | { type: 'ADVANCE_FROM_CLOCK' }
   | { type: 'RESET_TO_SCHEDULED' }
   | {
       type: 'APPLY_REPORT'
@@ -154,6 +167,7 @@ export type GuideAction =
       fields: ReportFields
       starters: { HOME: string[]; AWAY: string[] }
     }
+  | { type: 'SET_REVIEWS'; reviews: MatchExperienceResponse['reviews'] }
   | { type: 'OPEN_TECH' }
   | { type: 'RESET' }
 
@@ -209,6 +223,10 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
         liveStreamUrl: action.url,
         step: state.step === 1 && action.url ? 2 : state.step,
       }
+    case 'ADVANCE_FROM_CLOCK':
+      return state.step === 1 && (state.phaseChanged || Boolean(state.liveStreamUrl))
+        ? { ...state, step: 2 }
+        : state
     case 'APPLY_REPORT': {
       const finished = action.action === 'CONFIRM_SCORE' || action.action === 'CONFIRM'
       const events: GuideEventItem[] = action.fields.events.map((ev, index) => ({
@@ -245,10 +263,18 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
         penaltyKicks: kicks,
         homeStarters: action.starters.HOME.length ? action.starters.HOME : state.homeStarters,
         awayStarters: action.starters.AWAY.length ? action.starters.AWAY : state.awayStarters,
+        startersConfirmed:
+          state.startersConfirmed ||
+          Boolean(action.starters.HOME.length || action.starters.AWAY.length),
         events,
         step: finished ? Math.max(state.step, 3) : state.step,
       }
     }
+    case 'SET_REVIEWS':
+      return {
+        ...state,
+        reviews: action.reviews,
+      }
     case 'OPEN_TECH':
       return {
         ...state,
@@ -379,7 +405,7 @@ export function createGuideMatchExperience(state: GuideMatchState): MatchExperie
       {
         team: homeTeam,
         formation: '3-3-1',
-        lineupSource: 'TEAM_DEFAULT',
+        lineupSource: state.startersConfirmed ? 'CONFIRMED_MATCH_LINEUP' : 'TEAM_DEFAULT',
         players: HOME_PLAYERS.map((p) => ({
           id: p.id,
           displayName: p.displayName,
@@ -393,7 +419,7 @@ export function createGuideMatchExperience(state: GuideMatchState): MatchExperie
       {
         team: awayTeam,
         formation: '2-3-2',
-        lineupSource: 'TEAM_DEFAULT',
+        lineupSource: state.startersConfirmed ? 'CONFIRMED_MATCH_LINEUP' : 'TEAM_DEFAULT',
         players: AWAY_PLAYERS.map((p) => ({
           id: p.id,
           displayName: p.displayName,
@@ -405,13 +431,48 @@ export function createGuideMatchExperience(state: GuideMatchState): MatchExperie
         })),
       },
     ],
-    reviews: {
-      averageRating: null,
-      ratingCount: 0,
-      ratingDistribution: [],
-      viewerReview: null,
-      comments: [],
-    },
+    reviews: state.reviews,
+  }
+}
+
+export function createGuideTechnicalWorkspace(): TechnicalWorkspace {
+  return {
+    matchId: GUIDE_MATCH_ID,
+    tournamentId: GUIDE_TOURNAMENT_ID,
+    title: '晓球一队 vs 晓球二队',
+    recorderUserId: 'guide-recorder',
+    canRecord: true,
+    reason: null,
+    version: 1,
+    operations: [],
+    teams: [
+      {
+        id: 'guide-team-home',
+        name: '晓球一队',
+        shortName: '晓球一队',
+        players: HOME_PLAYERS.map((p, idx) => ({
+          id: p.id,
+          displayName: p.displayName,
+          shirtNumber: p.shirtNumber,
+          avatarUrl: null,
+          position: p.position,
+          starter: idx < 8,
+        })),
+      },
+      {
+        id: 'guide-team-away',
+        name: '晓球二队',
+        shortName: '晓球二队',
+        players: AWAY_PLAYERS.map((p, idx) => ({
+          id: p.id,
+          displayName: p.displayName,
+          shirtNumber: p.shirtNumber,
+          avatarUrl: null,
+          position: p.position,
+          starter: idx < 8,
+        })),
+      },
+    ],
   }
 }
 

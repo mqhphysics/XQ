@@ -1,5 +1,5 @@
-export const NATIVE_FRESH_GET_MS = 8_000
-export const NATIVE_PREVIEW_GET_MS = 2 * 60_000
+export const NATIVE_FRESH_GET_MS = 30_000
+export const NATIVE_PREVIEW_GET_MS = 24 * 60 * 60_000
 
 export function nativeReadKey(
   path: string,
@@ -10,5 +10,9 @@ export function nativeReadKey(
   return `native:${organization}:${user || 'guest'}:${tokenDigest} ${path}`
 }
 export function nativePersistedPath(path: string) {
-  return /^\/public\/(?:home|posts|players|people|teams|matches|tournaments)(?:[/?]|$)/.test(path)
+  return (
+    /^\/public\/(?:home|schedule|posts|players|people|teams|matches|tournaments)(?:[/?]|$)/.test(
+      path,
+    ) || /^\/me\/(?:team-preferences|player-follows)(?:[/?]|$)/.test(path)
+  )
 }

@@ -92,6 +92,14 @@ const config: UserConfigExport = {
               from: 'src/components/avatar-cropper/crop-gesture.wxs',
               to: `${buildEnvironment.XIAOQIU_WEAPP_OUTPUT ?? 'dist-weapp'}/crop-gesture.wxs`,
             },
+            {
+              from: 'src/assets/team-leaf/team-leaf-anim-v1.gif',
+              to: `${buildEnvironment.XIAOQIU_WEAPP_OUTPUT ?? 'dist-weapp'}/assets/team-leaf/team-leaf-anim-v1.gif`,
+            },
+            {
+              from: 'src/assets/team-leaf/team-leaf-still-v1.gif',
+              to: `${buildEnvironment.XIAOQIU_WEAPP_OUTPUT ?? 'dist-weapp'}/assets/team-leaf/team-leaf-still-v1.gif`,
+            },
           ]
         : [
             // `to` is a directory for copy-webpack-plugin; files keep their names.

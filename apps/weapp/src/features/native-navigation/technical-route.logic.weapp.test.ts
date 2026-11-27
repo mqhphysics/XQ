@@ -16,6 +16,11 @@ test('technical workbench and reporter guide links resolve to subpackage physica
     redirectedTechnicalUrl(nativeTechnicalUrl('match-1')),
     '/recording/technical/index?matchId=match-1',
   )
+  assert.equal(
+    redirectedTechnicalUrl('/pages/team-manage/index?teamId=team-1&tournamentId=cup-1'),
+    '/recording/team-manage/index?teamId=team-1&tournamentId=cup-1',
+  )
+  assert.equal(redirectedTechnicalUrl('/pages/team-manage/index'), null)
 })
 test('ordinary match details keep their existing gesture route and invalid links are not redirected', () => {
   assert.equal(redirectedTechnicalUrl('/pages/readonly-match-detail/index?matchId=match-1'), null)

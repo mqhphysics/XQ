@@ -1,5 +1,10 @@
 import Taro, { useDidHide } from '@tarojs/taro'
 import { useEffect, useRef, useState } from 'react'
+import {
+  GUIDE_MATCH_ID,
+  GUIDE_TECHNICAL_STORAGE_KEY,
+  createGuideTechnicalWorkspace,
+} from '../../recording/guide/guide.logic'
 import { readSession } from '../product/session'
 import {
   technicalApi,
@@ -9,6 +14,7 @@ import {
 } from './repository.weapp'
 type Draft = { workspace: TechnicalWorkspace; pending: TechnicalOperation[] }
 export function useTechnicalRecorder(matchId: string) {
+  const guideMode = matchId === GUIDE_MATCH_ID
   const owner = useRef(readSession()),
     server = useRef<TechnicalWorkspace | null>(null),
     pending = useRef<TechnicalOperation[]>([])
@@ -19,9 +25,11 @@ export function useTechnicalRecorder(matchId: string) {
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [unsynced, setUnsynced] = useState(0)
-  const key = `xiaoqiu:technical:v1:${owner.current?.user.organizationId}:${owner.current?.user.id}:${matchId}`
+  const key = guideMode
+    ? GUIDE_TECHNICAL_STORAGE_KEY
+    : `xiaoqiu:technical:v1:${owner.current?.user.organizationId}:${owner.current?.user.id}:${matchId}`
   const sameOwner = () =>
-    !!owner.current && owner.current.accessToken === readSession()?.accessToken
+    guideMode || (!!owner.current && owner.current.accessToken === readSession()?.accessToken)
   const publish = (validated?: TechnicalOperation[]) => {
     if (!alive.current || !sameOwner() || !server.current) return
     const operations = validated ?? [...server.current.operations, ...pending.current]
@@ -50,6 +58,7 @@ export function useTechnicalRecorder(matchId: string) {
   }
   const sync = async () => {
     if (
+      guideMode ||
       locked.current ||
       !sameOwner() ||
       !server.current ||
@@ -101,6 +110,13 @@ export function useTechnicalRecorder(matchId: string) {
     }
   }
   const refresh = async () => {
+    if (guideMode) {
+      if (!alive.current) return
+      if (!server.current) server.current = createGuideTechnicalWorkspace()
+      setError('')
+      publish()
+      return
+    }
     if (!sameOwner()) return
     try {
       const next = await technicalApi.load(matchId)
@@ -120,16 +136,26 @@ export function useTechnicalRecorder(matchId: string) {
       const saved = Taro.getStorageSync<Draft>(key)
       if (
         saved?.workspace?.matchId === matchId &&
-        saved.workspace.recorderUserId === owner.current?.user.id &&
+        (guideMode || saved.workspace.recorderUserId === owner.current?.user.id) &&
         Array.isArray(saved.pending)
       ) {
         technicalState([...saved.workspace.operations, ...saved.pending])
         server.current = saved.workspace
         pending.current = saved.pending
         publish()
+      } else if (guideMode) {
+        server.current = createGuideTechnicalWorkspace()
+        pending.current = []
+        publish()
       }
     } catch {
-      setError('本机草稿无法读取，请先连接服务器恢复')
+      if (guideMode) {
+        server.current = createGuideTechnicalWorkspace()
+        pending.current = []
+        publish()
+      } else {
+        setError('本机草稿无法读取，请先连接服务器恢复')
+      }
     }
     void refresh()
     return () => {
@@ -157,12 +183,21 @@ export function useTechnicalRecorder(matchId: string) {
     }
     pending.current = [...pending.current, operation]
     publish(nextOperations)
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => void sync(), 900)
+    if (!guideMode) {
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = setTimeout(() => void sync(), 900)
+    }
     void Taro.vibrateShort({ type: 'medium' }).catch(() => {})
     return true
   }
   const discardPending = async () => {
+    if (guideMode) {
+      pending.current = []
+      server.current = createGuideTechnicalWorkspace()
+      setError('')
+      publish()
+      return
+    }
     const decision = await Taro.showModal({
       title: '采用云端记录',
       content: '将放弃本机尚未同步的操作。已同步的记录不会删除，本机草稿会保留一份备份。',

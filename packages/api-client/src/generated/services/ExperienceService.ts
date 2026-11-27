@@ -111,6 +111,28 @@ export class ExperienceService {
         });
     }
     /**
+     * 轻量读取全部或指定正式赛事赛程
+     * @param xOrganizationId 组织 UUID；可使用会话或部署默认组织
+     * @param tournamentId
+     * @returns any 一次返回正式赛事列表及精简赛程，供赛程页与焦点赛事轻量拉取
+     * @throws ApiError
+     */
+    public static experienceControllerSchedule(
+        xOrganizationId?: string,
+        tournamentId?: string,
+    ): CancelablePromise<Record<string, any>> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/public/schedule',
+            headers: {
+                'x-organization-id': xOrganizationId,
+            },
+            query: {
+                'tournamentId': tournamentId,
+            },
+        });
+    }
+    /**
      * 读取积分榜、淘汰赛和球员榜单
      * @param tournamentId
      * @param xOrganizationId 组织 UUID；可使用会话或部署默认组织

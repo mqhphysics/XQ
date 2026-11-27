@@ -95,7 +95,7 @@
   font-size: 34px;
 }
 .native-team-cover-actions.native-profile-actions {
-  flex: 0 0 134px;
+  flex: 0 0 144px;
   flex-direction: column;
   gap: 10px;
   margin: 0;
@@ -103,9 +103,12 @@
 .native-team-cover-actions > button {
   flex: none;
   min-height: 58px;
-  padding: 12px 6px;
+  padding: 12px 10px;
   background: rgba(255, 255, 255, 0.9);
   font-size: 23px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .native-team-cover-actions > button:first-child {
   background: #fbf0dc;

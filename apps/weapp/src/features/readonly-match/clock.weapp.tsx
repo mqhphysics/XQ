@@ -39,6 +39,33 @@ const actionId = () =>
     return (char === 'x' ? value : (value & 3) | 8).toString(16)
   })
 
+const defaultGuideClockSnapshot = (): MatchClockSnapshot => {
+  const nowIso = new Date().toISOString()
+  return {
+    serverNow: nowIso,
+    scheduledStartAt: nowIso,
+    autoStartsAt: null,
+    startedAt: nowIso,
+    startSource: 'MANUAL',
+    phase: 'FIRST_HALF',
+    livePhase: 'FIRST_HALF',
+    livePhaseChangedAt: nowIso,
+    liveStreamUrl: null,
+    periodMinutes: 30,
+    intervalMinutes: 10,
+    periods: 2,
+    elapsedSeconds: 320,
+    phaseElapsedSeconds: 320,
+    expectedEndAt: null,
+    halfTimeStartsAt: null,
+    secondHalfStartsAt: null,
+    endedAt: null,
+    canStart: false,
+    canManageLive: true,
+    canEditStream: true,
+  }
+}
+
 export function NativeMatchClock({
   matchId,
   initial,
@@ -47,7 +74,7 @@ export function NativeMatchClock({
   compact = false,
   controlButtonId,
   onDialogOpenChange,
-  guideHandlers,
+  guideHandlers: propGuideHandlers,
   onChanged,
 }: {
   matchId: string
@@ -73,9 +100,63 @@ export function NativeMatchClock({
   const [visible, setVisible] = useState(true)
   useDidHide(() => setVisible(false))
   useDidShow(() => setVisible(true))
-  const [clock, setClock] = useState<MatchClockSnapshot | null>(initial || null),
+  const [clock, setClock] = useState<MatchClockSnapshot | null>(
+      () =>
+        initial || (!propGuideHandlers && matchId === 'guide-match-01' ? defaultGuideClockSnapshot() : null),
+    ),
     [receivedAt, setReceivedAt] = useState(Date.now),
     [now, setNow] = useState(Date.now)
+  const clockRef = useRef(clock)
+  clockRef.current = clock
+  const isGuide = Boolean(propGuideHandlers) || matchId === 'guide-match-01'
+  const localGuideHandlers =
+    !propGuideHandlers && matchId === 'guide-match-01'
+      ? {
+          onStart: () => {
+            const nowIso = new Date().toISOString()
+            return {
+              ...(clockRef.current || defaultGuideClockSnapshot()),
+              startedAt: nowIso,
+              startSource: 'MANUAL' as const,
+              phase: 'FIRST_HALF' as const,
+              livePhase: 'FIRST_HALF' as const,
+              livePhaseChangedAt: nowIso,
+              canStart: false,
+              canManageLive: true,
+              canEditStream: true,
+            }
+          },
+          onUpdatePhase: (phase: MatchLivePhase) => {
+            const nowIso = new Date().toISOString()
+            const cur = clockRef.current || defaultGuideClockSnapshot()
+            return {
+              ...cur,
+              startedAt: cur.startedAt || nowIso,
+              phase,
+              livePhase: phase,
+              livePhaseChangedAt: nowIso,
+            }
+          },
+          onUpdateStartedAt: (startedAt: string) => ({
+            ...(clockRef.current || defaultGuideClockSnapshot()),
+            startedAt,
+          }),
+          onReset: () => ({
+            ...(clockRef.current || defaultGuideClockSnapshot()),
+            startedAt: null,
+            startSource: 'PENDING' as const,
+            phase: 'PENDING' as const,
+            livePhase: null,
+            livePhaseChangedAt: null,
+            canStart: true,
+          }),
+          onUpdateStream: (liveStreamUrl: string | null) => ({
+            ...(clockRef.current || defaultGuideClockSnapshot()),
+            liveStreamUrl,
+          }),
+        }
+      : undefined
+  const guideHandlers = propGuideHandlers || localGuideHandlers
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [controlDialogOpen, setControlDialogOpenState] = useState(false),
@@ -93,7 +174,8 @@ export function NativeMatchClock({
     alive = useRef(true),
     lock = useRef(false),
     attempt = useRef(''),
-    changedCallback = useRef(onChanged)
+    changedCallback = useRef(onChanged),
+    initialProvidedOnMount = useRef(Boolean(initial))
   changedCallback.current = onChanged
 
   const publish = (value: MatchClockSnapshot, notify = false) => {
@@ -105,7 +187,7 @@ export function NativeMatchClock({
   }
 
   const load = useCallback(async () => {
-    if (guideHandlers || !matchId || lock.current) return
+    if (isGuide || !matchId || lock.current) return
     const ticket = ++sequence.current,
       token = readSession()?.accessToken
     try {
@@ -116,26 +198,40 @@ export function NativeMatchClock({
       if (alive.current && ticket === sequence.current)
         setError(reason instanceof Error ? reason.message : '计时暂未刷新')
     }
-  }, [matchId, guideHandlers])
+  }, [matchId, isGuide])
 
   useEffect(() => {
     alive.current = true
     attempt.current = ''
-    setClock(initial || null)
+    initialProvidedOnMount.current = Boolean(initial)
+    setClock(
+      initial || (!propGuideHandlers && matchId === 'guide-match-01' ? defaultGuideClockSnapshot() : null),
+    )
     setReceivedAt(Date.now())
     return () => {
       alive.current = false
       sequence.current++
     }
-  }, [matchId])
+  }, [matchId, propGuideHandlers])
 
   useEffect(() => {
-    if (guideHandlers && initial) publish(initial, false)
-  }, [guideHandlers, initial])
+    if (initial && !lock.current) {
+      setClock(initial)
+      setReceivedAt(Date.now())
+    }
+  }, [initial])
 
   useEffect(() => {
-    if (guideHandlers || !active || !panelVisible || !visible) return
-    void load()
+    if (isGuide && initial) publish(initial, false)
+  }, [isGuide, initial])
+
+  useEffect(() => {
+    if (isGuide || !active || !panelVisible || !visible) return
+    if (initialProvidedOnMount.current) {
+      initialProvidedOnMount.current = false
+    } else {
+      void load()
+    }
     const timer = setInterval(() => void load(), 15000)
     const changed = (event: { matchId: string; clock: MatchClockSnapshot }) => {
       if (event.matchId === matchId) {
@@ -149,7 +245,7 @@ export function NativeMatchClock({
       sequence.current++
       Taro.eventCenter.off('xiaoqiu:native-match-clock', changed)
     }
-  }, [guideHandlers, active, panelVisible, visible, load, matchId])
+  }, [isGuide, active, panelVisible, visible, load, matchId])
 
   useEffect(() => {
     if (
@@ -195,6 +291,20 @@ export function NativeMatchClock({
       setError(msg)
       setControlError(msg)
       return
+    }
+    const scheduledMs = clock.scheduledStartAt ? Date.parse(clock.scheduledStartAt) : NaN
+    if (
+      Number.isFinite(scheduledMs) &&
+      scheduledMs - Date.now() > 12 * 3600 * 1000 &&
+      typeof Taro.showModal === 'function'
+    ) {
+      const modal = await Taro.showModal({
+        title: '确认提前开赛',
+        content: '本场计划开赛时间距今超过 12 小时，确认现在开始比赛吗？',
+        confirmText: '确认开赛',
+        cancelText: '取消',
+      })
+      if (!modal.confirm) return
     }
     lock.current = true
     setBusy(true)
@@ -262,15 +372,28 @@ export function NativeMatchClock({
       setControlError('请选择有效的开赛时间')
       return
     }
-    const baseIso = clock.startedAt || clock.scheduledStartAt || clock.serverNow
-    const baseDate = baseIso ? leagueDate(baseIso) : null
-    if (!baseDate) {
+    const toLeagueIso = (iso: string | null | undefined) => {
+      const d = iso ? leagueDate(iso) : null
+      if (!d) return null
+      return new Date(
+        `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${startedAtTimeDraft}:00+08:00`,
+      ).toISOString()
+    }
+    let startedAt = toLeagueIso(clock.scheduledStartAt)
+    const scheduledMs = clock.scheduledStartAt ? Date.parse(clock.scheduledStartAt) : NaN
+    if (startedAt && Number.isFinite(scheduledMs)) {
+      const candidateMs = Date.parse(startedAt)
+      if (candidateMs > Date.now() + 5 * 60 * 1000 || Math.abs(candidateMs - scheduledMs) > 24 * 3600 * 1000) {
+        startedAt = null
+      }
+    }
+    if (!startedAt) {
+      startedAt = toLeagueIso(clock.startedAt || clock.serverNow)
+    }
+    if (!startedAt) {
       setControlError('暂无法读取比赛日期')
       return
     }
-    const startedAt = new Date(
-      `${baseDate.getUTCFullYear()}-${pad2(baseDate.getUTCMonth() + 1)}-${pad2(baseDate.getUTCDate())}T${startedAtTimeDraft}:00+08:00`,
-    ).toISOString()
     if (guideHandlers) {
       const value = guideHandlers.onUpdateStartedAt(startedAt)
       publish(value, true)
@@ -296,8 +419,14 @@ export function NativeMatchClock({
       Taro.eventCenter.trigger('xiaoqiu:native-match-clock', { matchId, clock: value })
       void Taro.showToast?.({ title: '开赛时间已更新', icon: 'none' })
     } catch (reason) {
-      if (alive.current)
-        setControlError(reason instanceof Error ? reason.message : '开赛时间更新失败，请重试')
+      if (alive.current) {
+        const raw = reason instanceof Error ? reason.message : '开赛时间更新失败，请重试'
+        setControlError(
+          raw.includes('24小时')
+            ? `${raw}（如误点提前开赛，请点击下方「取消开赛（恢复待开赛）」重置）`
+            : raw,
+        )
+      }
     } finally {
       lock.current = false
       if (alive.current) setBusy(false)
@@ -510,6 +639,8 @@ export function NativeMatchClock({
       {controlDialogOpen && (
         <NativeDialog
           title={canStart && !running ? '确认比赛开始与直播' : '赛况与直播管理'}
+          compact={!(running && canManageLive)}
+          minBodyHeight={running && canManageLive ? 380 : 300}
           onClose={() => !busy && setControlDialogOpen(false)}
           busy={busy}
         >

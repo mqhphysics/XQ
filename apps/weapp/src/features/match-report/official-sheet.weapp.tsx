@@ -1,7 +1,8 @@
 import { Button, Image, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { productRequest, resolveMediaUrl } from '../product/product.repository'
+import { initializeCloudApi } from '../cloud-api/request.weapp'
+import { getApiBaseUrl, productRequest, resolveMediaUrl } from '../product/product.repository'
 import { readSession } from '../product/session'
 import type { OfficialSheetAiJob, OfficialSheetAiResult } from './repository.weapp'
 import {
@@ -47,6 +48,45 @@ interface UploadProgress {
 }
 
 const MAX_RETRIES = 3
+const DEFAULT_ORG_ID = '00000000-0000-4000-8000-000000000001'
+
+class UploadAbortedError extends Error {
+  constructor() {
+    super('已取消上传')
+    this.name = 'UploadAbortedError'
+  }
+}
+
+interface AbortableTask {
+  abort?: () => void
+}
+
+function sheetExtension(mimeType: 'image/jpeg' | 'image/png' | 'image/webp'): string {
+  if (mimeType === 'image/png') return 'png'
+  if (mimeType === 'image/webp') return 'webp'
+  return 'jpg'
+}
+
+type WxCloudStorage = {
+  Cloud?: new (options: { resourceEnv: string }) => WxCloudStorage & {
+    init?: () => Promise<void>
+  }
+  uploadFile?: (options: {
+    cloudPath: string
+    filePath: string
+    config?: { env?: string }
+    success?: (res: { fileID: string }) => void
+    fail?: (err: unknown) => void
+  }) => AbortableTask | undefined
+  getTempFileURL?: (options: {
+    fileList: string[]
+    config?: { env?: string }
+  }) => Promise<{ fileList?: Array<{ fileID?: string; tempFileURL?: string; errMsg?: string }> }>
+  deleteFile?: (options: {
+    fileList: string[]
+    config?: { env?: string }
+  }) => Promise<unknown>
+}
 
 function sleep(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -156,6 +196,20 @@ export function NativeOfficialSheetSection({
   const [error, setError] = useState('')
   const busyRef = useRef(false)
   const mountedRef = useRef(true)
+  const abortedRef = useRef(false)
+  const activeTaskRef = useRef<AbortableTask | null>(null)
+  const itemsCountRef = useRef(0)
+  itemsCountRef.current = items.length
+
+  const abortUpload = () => {
+    abortedRef.current = true
+    try {
+      activeTaskRef.current?.abort?.()
+    } catch {
+      /* ignore abort errors */
+    }
+    activeTaskRef.current = null
+  }
 
   const loadList = useCallback(async () => {
     if (guideMode) {
@@ -183,17 +237,256 @@ export function NativeOfficialSheetSection({
     }
   }, [matchId, guideMode])
 
-  useEffect(() => {
+    useEffect(() => {
     mountedRef.current = true
     if (!guideMode) void loadList()
     return () => {
       mountedRef.current = false
+      abortUpload()
     }
   }, [loadList, guideMode])
 
+  const uploadSingleViaCloudStorage = async (
+    filePath: string,
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp',
+    uploadId: string,
+    fileIdx: number,
+    fileTotal: number,
+    pageLabel: string | undefined,
+  ): Promise<{ sheet?: OfficialSheetItem | undefined; items: OfficialSheetItem[] }> => {
+    const cloudEnv = process.env.TARO_APP_API_PROXY_ENV?.trim()
+    const baseCloud = typeof wx !== 'undefined' ? (wx as { cloud?: WxCloudStorage }).cloud : undefined
+    if (!cloudEnv || !baseCloud) {
+      throw new Error('cloud storage unavailable')
+    }
+    await initializeCloudApi()
+    if (abortedRef.current) throw new UploadAbortedError()
+    let storageClient: WxCloudStorage = baseCloud
+    let useExplicitConfig = true
+    if (typeof baseCloud.Cloud === 'function') {
+      try {
+        const instance = new baseCloud.Cloud({ resourceEnv: cloudEnv })
+        if (typeof instance.init === 'function') await instance.init()
+        if (typeof instance.uploadFile === 'function' && typeof instance.getTempFileURL === 'function') {
+          storageClient = instance
+          useExplicitConfig = false
+        }
+      } catch {
+        storageClient = baseCloud
+        useExplicitConfig = true
+      }
+    }
+    if (!storageClient.uploadFile || !storageClient.getTempFileURL) {
+      throw new Error('cloud storage unavailable')
+    }
+    const ext = sheetExtension(mimeType)
+    const cloudPath = `official-sheets/${matchId}/${uploadId}.${ext}`
+    const uploadResult = await new Promise<{ fileID: string }>((resolve, reject) => {
+      const task = storageClient.uploadFile!({
+        cloudPath,
+        filePath,
+        ...(useExplicitConfig ? { config: { env: cloudEnv } } : {}),
+        success: (res) => resolve(res),
+        fail: (err) => reject(err),
+      }) as AbortableTask & {
+        onProgressUpdate?: (cb: (res: { progress?: number }) => void) => void
+      }
+      activeTaskRef.current = task ?? null
+      task?.onProgressUpdate?.((res) => {
+        if (!mountedRef.current || abortedRef.current) return
+        const pct = Math.min(92, Math.max(5, Number(res.progress ?? 0)))
+        setUploading({
+          fileIndex: fileIdx + 1,
+          fileTotal,
+          percent: pct,
+          label: `正在极速上传原图 ${fileIdx + 1}/${fileTotal}（${pct}%）`,
+        })
+      })
+    })
+    activeTaskRef.current = null
+    if (abortedRef.current) {
+      void storageClient
+        .deleteFile?.({
+          fileList: [uploadResult.fileID],
+          ...(useExplicitConfig ? { config: { env: cloudEnv } } : {}),
+        })
+        .catch(() => {})
+      throw new UploadAbortedError()
+    }
+    try {
+      setUploading({
+        fileIndex: fileIdx + 1,
+        fileTotal,
+        percent: 96,
+        label: `正在保存第 ${fileIdx + 1}/${fileTotal} 张原图…`,
+      })
+      const tempRes = await storageClient.getTempFileURL({
+        fileList: [uploadResult.fileID],
+        ...(useExplicitConfig ? { config: { env: cloudEnv } } : {}),
+      })
+      const tempFileUrl = tempRes.fileList?.[0]?.tempFileURL || ''
+      if (!/^https:\/\//i.test(tempFileUrl)) {
+        throw new Error('云存储临时链接获取失败')
+      }
+      if (abortedRef.current) throw new UploadAbortedError()
+      return await productRequest<{
+        sheet?: OfficialSheetItem | undefined
+        items: OfficialSheetItem[]
+      }>(`/matches/${encodeURIComponent(matchId)}/official-sheets/from-url`, {
+        method: 'POST',
+        data: { tempFileUrl, ...(pageLabel ? { pageLabel } : {}) },
+        timeout: 30000,
+      })
+    } finally {
+      void storageClient
+        .deleteFile?.({
+          fileList: [uploadResult.fileID],
+          ...(useExplicitConfig ? { config: { env: cloudEnv } } : {}),
+        })
+        .catch(() => {})
+    }
+  }
+
+  const uploadSingleViaDirectMultipart = async (
+    filePath: string,
+    token: string,
+    organizationId: string,
+    fileIdx: number,
+    fileTotal: number,
+    pageLabel: string | undefined,
+  ): Promise<{ sheet?: OfficialSheetItem | undefined; items: OfficialSheetItem[] }> => {
+    if (abortedRef.current) throw new UploadAbortedError()
+    const baseUrl = getApiBaseUrl()
+    const url = `${baseUrl}/matches/${encodeURIComponent(matchId)}/official-sheets/direct`
+    return await new Promise((resolve, reject) => {
+      const task = Taro.uploadFile({
+        url,
+        filePath,
+        name: 'file',
+        header: {
+          Authorization: `Bearer ${token}`,
+          'x-organization-id': organizationId,
+        },
+        ...(pageLabel ? { formData: { pageLabel } } : {}),
+        success: (res) => {
+          activeTaskRef.current = null
+          try {
+            const payload =
+              typeof res.data === 'string' ? (JSON.parse(res.data) as Record<string, unknown>) : (res.data as Record<string, unknown>)
+            if (res.statusCode >= 200 && res.statusCode < 300 && payload && Array.isArray(payload.items)) {
+              resolve(payload as { sheet?: OfficialSheetItem | undefined; items: OfficialSheetItem[] })
+              return
+            }
+            const err = new Error(
+              typeof payload?.message === 'string' ? payload.message : `直传失败（HTTP ${res.statusCode}）`,
+            ) as Error & { statusCode?: number }
+            err.statusCode = res.statusCode
+            reject(err)
+          } catch {
+            reject(new Error(`直传响应异常（HTTP ${res.statusCode}）`))
+          }
+        },
+        fail: (err) => {
+          activeTaskRef.current = null
+          reject(new Error(String((err as { errMsg?: string })?.errMsg || '直传失败')))
+        },
+      })
+      activeTaskRef.current = task as unknown as AbortableTask
+      task.onProgressUpdate?.((res) => {
+        if (!mountedRef.current || abortedRef.current) return
+        const pct = Math.min(95, Math.max(5, Number(res.progress ?? 0)))
+        setUploading({
+          fileIndex: fileIdx + 1,
+          fileTotal,
+          percent: pct,
+          label: `正在直传第 ${fileIdx + 1}/${fileTotal} 张（${pct}%）`,
+        })
+      })
+    })
+  }
+
+  const uploadSingleViaChunks = async (
+    filePath: string,
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp',
+    uploadId: string,
+    token: string,
+    fileIdx: number,
+    fileTotal: number,
+    beforeCount: number,
+    pageLabel: string | undefined,
+  ): Promise<{ sheet?: OfficialSheetItem | undefined; items: OfficialSheetItem[] }> => {
+    const buffer = await readOriginalFileBytes(filePath)
+    if (abortedRef.current) throw new UploadAbortedError()
+    const base = `/matches/${encodeURIComponent(matchId)}/official-sheets`
+    const sessionInfo = await putWithRetry<UploadSessionResponse>(
+      `${base}/uploads/${uploadId}`,
+      { totalBytes: buffer.byteLength, mimeType },
+      token,
+    )
+    const plan = officialSheetChunkPlan(buffer.byteLength, sessionInfo.chunkBytes)
+    const received = new Set(sessionInfo.receivedChunks || [])
+    const pending = plan.ranges.filter((r) => !received.has(r.index))
+    let doneCount = plan.totalChunks - pending.length
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < pending.length) {
+        if (abortedRef.current) throw new UploadAbortedError()
+        const range = pending[cursor++]!
+        const chunkBase64 = Taro.arrayBufferToBase64(
+          buffer.slice(range.offset, range.offset + range.length),
+        )
+        await putWithRetry(
+          `${base}/uploads/${uploadId}/chunks/${range.index}`,
+          { dataBase64: chunkBase64 },
+          token,
+        )
+        doneCount += 1
+        if (!mountedRef.current) return
+        if (abortedRef.current) throw new UploadAbortedError()
+        const percent = Math.min(99, Math.round((doneCount / plan.totalChunks) * 100))
+        setUploading({
+          fileIndex: fileIdx + 1,
+          fileTotal,
+          percent,
+          label: `正在上传第 ${fileIdx + 1}/${fileTotal} 张原图（${percent}%）`,
+        })
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(6, Math.max(1, pending.length)) }, () => worker()),
+    )
+    if (abortedRef.current) throw new UploadAbortedError()
+    setUploading({
+      fileIndex: fileIdx + 1,
+      fileTotal,
+      percent: 100,
+      label: `正在保存第 ${fileIdx + 1}/${fileTotal} 张…`,
+    })
+    try {
+      return await productRequest<{
+        sheet?: OfficialSheetItem | undefined
+        items: OfficialSheetItem[]
+      }>(`${base}/uploads/${uploadId}/complete`, {
+        method: 'POST',
+        data: pageLabel ? { pageLabel } : {},
+        timeout: 30000,
+      })
+    } catch (completeIssue) {
+      if (isRetriableSheetError(completeIssue)) {
+        const refreshed = await loadList()
+        if (refreshed.length > beforeCount) {
+          return refreshed[0]
+            ? { sheet: refreshed[0], items: refreshed }
+            : { items: refreshed }
+        }
+      }
+      throw completeIssue
+    }
+  }
+
   const upload = async () => {
     if (guideMode) {
-      void Taro.showToast({ title: '引导模式不会上传真实图片，请在真实比赛页体验', icon: 'none' })
+      void Taro.showToast({ title: '本页图片不上传云端，正式比赛可直接上传并识别', icon: 'none' })
       return
     }
     if (busyRef.current || recognizing) return
@@ -203,6 +496,10 @@ export function NativeOfficialSheetSection({
       setError('请先登录后再上传四官表')
       return
     }
+    const organizationId =
+      session?.user.organizationId ||
+      process.env.TARO_APP_ORGANIZATION_ID?.trim() ||
+      DEFAULT_ORG_ID
     let paths: string[]
     try {
       paths = await pickOriginalSheetPaths()
@@ -215,9 +512,11 @@ export function NativeOfficialSheetSection({
     if (!paths.length) return
 
     busyRef.current = true
+    abortedRef.current = false
     setError('')
     try {
       for (let fileIdx = 0; fileIdx < paths.length; fileIdx++) {
+        if (abortedRef.current) throw new UploadAbortedError()
         const rawPath = paths[fileIdx]!
         setUploading({
           fileIndex: fileIdx + 1,
@@ -226,75 +525,52 @@ export function NativeOfficialSheetSection({
           label: `正在准备第 ${fileIdx + 1}/${paths.length} 张原图…`,
         })
         const { path, mimeType } = await resolveUploadableOriginal(rawPath)
-        const buffer = await readOriginalFileBytes(path)
         const uploadId = newOfficialSheetUploadId()
-        const base = `/matches/${encodeURIComponent(matchId)}/official-sheets`
-        const sessionInfo = await putWithRetry<UploadSessionResponse>(
-          `${base}/uploads/${uploadId}`,
-          { totalBytes: buffer.byteLength, mimeType },
-          token,
-        )
-        const plan = officialSheetChunkPlan(buffer.byteLength, sessionInfo.chunkBytes)
-        const received = new Set(sessionInfo.receivedChunks || [])
-        const pending = plan.ranges.filter((r) => !received.has(r.index))
-        let doneCount = plan.totalChunks - pending.length
-        let cursor = 0
-        const worker = async () => {
-          while (cursor < pending.length) {
-            const range = pending[cursor++]!
-            const chunkBase64 = Taro.arrayBufferToBase64(
-              buffer.slice(range.offset, range.offset + range.length),
-            )
-            await putWithRetry(
-              `${base}/uploads/${uploadId}/chunks/${range.index}`,
-              { dataBase64: chunkBase64 },
-              token,
-            )
-            doneCount += 1
-            if (!mountedRef.current) return
-            const percent = Math.min(99, Math.round((doneCount / plan.totalChunks) * 100))
-            setUploading({
-              fileIndex: fileIdx + 1,
-              fileTotal: paths.length,
-              percent,
-              label: `原图分片上传中 ${fileIdx + 1}/${paths.length}（${percent}%）`,
-            })
-          }
-        }
-        await Promise.all(
-          Array.from({ length: Math.min(2, Math.max(1, pending.length)) }, () => worker()),
-        )
-        setUploading({
-          fileIndex: fileIdx + 1,
-          fileTotal: paths.length,
-          percent: 100,
-          label: `正在云端校验保存第 ${fileIdx + 1}/${paths.length} 张…`,
-        })
-        const beforeCount = items.length + fileIdx
-        let completed: { sheet?: OfficialSheetItem | undefined; items: OfficialSheetItem[] }
+        const beforeCount = itemsCountRef.current + fileIdx
+        const pageLabel = paths.length > 1 ? `第${itemsCountRef.current + fileIdx + 1}页` : undefined
+        let completed: { sheet?: OfficialSheetItem | undefined; items: OfficialSheetItem[] } | null = null
+
         try {
-          completed = await productRequest<{
-            sheet?: OfficialSheetItem | undefined
-            items: OfficialSheetItem[]
-          }>(`${base}/uploads/${uploadId}/complete`, {
-            method: 'POST',
-            data: paths.length > 1 ? { pageLabel: `第${items.length + fileIdx + 1}页` } : {},
-            timeout: 30000,
-          })
-        } catch (completeIssue) {
-          if (isRetriableSheetError(completeIssue)) {
-            const refreshed = await loadList()
-            if (refreshed.length > beforeCount) {
-              completed = refreshed[0]
-                ? { sheet: refreshed[0], items: refreshed }
-                : { items: refreshed }
-            } else {
-              throw completeIssue
-            }
-          } else {
-            throw completeIssue
+          completed = await uploadSingleViaCloudStorage(
+            path,
+            mimeType,
+            uploadId,
+            fileIdx,
+            paths.length,
+            pageLabel,
+          )
+        } catch (tier1Error) {
+          if (abortedRef.current || tier1Error instanceof UploadAbortedError) throw tier1Error
+        }
+
+        if (!completed) {
+          try {
+            completed = await uploadSingleViaDirectMultipart(
+              path,
+              token,
+              organizationId,
+              fileIdx,
+              paths.length,
+              pageLabel,
+            )
+          } catch (tier2Error) {
+            if (abortedRef.current || tier2Error instanceof UploadAbortedError) throw tier2Error
           }
         }
+
+        if (!completed) {
+          completed = await uploadSingleViaChunks(
+            path,
+            mimeType,
+            uploadId,
+            token,
+            fileIdx,
+            paths.length,
+            beforeCount,
+            pageLabel,
+          )
+        }
+
         if (!mountedRef.current) return
         const nextItems = completed.items || []
         setItems(nextItems)
@@ -303,8 +579,14 @@ export function NativeOfficialSheetSection({
       void Taro.showToast({ title: '四官表原图已保存', icon: 'none' })
     } catch (issue) {
       if (!mountedRef.current) return
-      setError(issue instanceof Error ? issue.message : '四官表上传失败，请检查网络后重试')
+      if (abortedRef.current || issue instanceof UploadAbortedError) {
+        void Taro.showToast({ title: '已取消四官表上传', icon: 'none' })
+      } else {
+        setError(issue instanceof Error ? issue.message : '四官表上传失败，请检查网络后重试')
+      }
     } finally {
+      activeTaskRef.current = null
+      abortedRef.current = false
       busyRef.current = false
       if (mountedRef.current) setUploading(null)
     }
@@ -420,11 +702,19 @@ export function NativeOfficialSheetSection({
         {uploading ? uploading.label : '选择 / 拍摄四官表'}
       </Button>
       {uploading && (
-        <View className="native-official-sheet-card__progress">
-          <View
-            className="native-official-sheet-card__progress-bar"
-            style={`width:${uploading.percent}%;`}
-          />
+        <View className="native-official-sheet-card__upload-status">
+          <View className="native-official-sheet-card__progress">
+            <View
+              className="native-official-sheet-card__progress-bar"
+              style={`width:${uploading.percent}%;`}
+            />
+          </View>
+          <Button
+            className="native-button native-official-sheet-card__cancel"
+            onClick={abortUpload}
+          >
+            取消上传
+          </Button>
         </View>
       )}
       {error && <Text className="native-error">{error}</Text>}

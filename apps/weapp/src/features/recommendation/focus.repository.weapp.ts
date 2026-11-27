@@ -11,7 +11,6 @@ import type { FocusMatchesDto, MatchInterestDto } from '../../../../../packages/
 export async function loadNativeFocusPool(tournamentId: string) {
   const data = await request<FocusMatchesDto>(
     `/public/focus-matches?tournamentId=${encodeURIComponent(tournamentId)}`,
-    { refresh: true },
   )
   const ranked = selectFocusCards(data.items)
   if (
@@ -21,17 +20,24 @@ export async function loadNativeFocusPool(tournamentId: string) {
     return ranked
   // Older servers may omit an entire status group from their ranked shortlist.
   try {
-    const related = nativeFocusTournaments(await campusRepository.catalog(), tournamentId)
-    const schedules = await Promise.all(
-      related.map(async (competition) =>
-        (await productRepository.getCompetitionData(competition.id)).schedule.map((match) => ({
-          ...match,
-          focusGender: competition.gender,
-          focusCupName: competition.cupName,
-        })),
-      ),
+    const [catalog, schedule] = await Promise.all([
+      campusRepository.catalog(),
+      productRepository.getPublicSchedule(),
+    ])
+    const related = new Map(
+      nativeFocusTournaments(catalog, tournamentId).map((c) => [c.id, c]),
     )
-    return nativeFocusMatches(schedules.flat())
+    const pool = schedule.schedule
+      .filter((match) => related.has(match.tournamentId))
+      .map((match) => {
+        const comp = related.get(match.tournamentId)!
+        return {
+          ...match,
+          focusGender: comp.gender,
+          focusCupName: comp.cupName,
+        }
+      })
+    return nativeFocusMatches(pool)
   } catch {
     return ranked
   }

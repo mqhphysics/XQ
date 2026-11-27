@@ -3,8 +3,6 @@ import Taro, { useDidShow } from '@tarojs/taro'
 import { useNativePanelVisible } from '../../components/native-navigation/panel-context.weapp'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNativeRefreshTask } from '../../features/product/native-refresh.weapp'
-import { campusRepository } from '../../features/campus/campus.repository.h5'
-import { realTournaments } from '../../features/product/competition-scope.weapp'
 import { nativeFocusLabel } from '../index/home-display.logic.weapp'
 import {
   clearReporterGuideArmed,
@@ -23,10 +21,19 @@ import { WideScheduleRow } from './wide-row.weapp'
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
 import { openTeam } from '../../features/product/team-navigation.weapp'
-import { productRepository } from '../../features/product/product.repository'
+import {
+  peekNativeProduct,
+  productRepository,
+  subscribeProductUpdates,
+} from '../../features/product/product.repository'
 import { readSession } from '../../features/product/session'
 import { formatDate, formatTime } from '../../features/product/product.format'
-import type { CompetitionDataResponse, TeamSummary } from '../../features/product/product.types'
+import type {
+  MatchSummary,
+  PublicScheduleResponse,
+  PublicScheduleTournament,
+  TeamSummary,
+} from '../../features/product/product.types'
 import '../../features/getting-started/spotlight.weapp.scss'
 import {
   emptyScheduleFilter,
@@ -40,48 +47,76 @@ import {
 } from './native-schedule.logic.weapp'
 import './index.weapp.scss'
 
-type ScheduleData = CompetitionDataResponse & { labels: Record<string, string>; scopeKey: string }
+type ScheduleData = {
+  tournamentId: string
+  tournaments: PublicScheduleTournament[]
+  schedule: MatchSummary[]
+  labels: Record<string, string>
+  scopeKey: string
+}
+
+function scheduleDefer(fn: () => void, ms: number): ReturnType<typeof setTimeout> | undefined {
+  if (typeof setTimeout === 'function') return setTimeout(fn, ms)
+  fn()
+  return undefined
+}
+
+function cancelScheduleDefer(id: ReturnType<typeof setTimeout> | undefined): void {
+  if (id !== undefined && typeof clearTimeout === 'function') clearTimeout(id)
+}
+
+function buildScheduleData(response: PublicScheduleResponse, scopeKey: string): ScheduleData {
+  const byTournament = new Map(response.tournaments.map((t) => [t.id, t]))
+  const labels: Record<string, string> = {}
+  for (const match of response.schedule) {
+    const tournament = byTournament.get(match.tournamentId)
+    labels[match.id] = nativeFocusLabel(
+      {
+        ...match,
+        focusCupName: tournament?.cupName || match.cupName || '',
+      },
+      tournament?.name || match.tournamentName || '',
+    ).replace(/小组([A-Z])/, '$1组')
+  }
+  return {
+    tournamentId: response.tournaments[0]?.id || '',
+    tournaments: response.tournaments,
+    schedule: response.schedule,
+    labels,
+    scopeKey,
+  }
+}
+
 export default function NativeSchedulePage() {
-  const [scope, setScope] = useState('all'),
-    [state, setState] = useState<{ data: ScheduleData | null; error: string; loading: boolean }>({
-      data: null,
+  const [scope, setScope] = useState('all')
+  const schedulePath = `/public/schedule${scope === 'all' ? '' : `?tournamentId=${encodeURIComponent(scope)}`}`
+  const initialCached = peekNativeProduct<PublicScheduleResponse>(schedulePath)
+  const [state, setState] = useState<{ data: ScheduleData | null; error: string; loading: boolean }>(
+    () => ({
+      data: initialCached ? buildScheduleData(initialCached, scope) : null,
       error: '',
-      loading: true,
+      loading: !initialCached,
     }),
-    [options, setOptions] = useState<Array<{ id: string; name: string }>>([])
+  )
+  const [options, setOptions] = useState<Array<{ id: string; name: string }>>(() =>
+    scope === 'all' && initialCached
+      ? initialCached.tournaments.map((t) => ({ id: t.id, name: t.name }))
+      : [],
+  )
   const sequence = useRef(0)
   const load = useCallback(async () => {
     const ticket = ++sequence.current
     try {
-      const catalog = await campusRepository.catalog(),
-        available = realTournaments(catalog)
+      const response = await productRepository.getPublicSchedule(scope === 'all' ? undefined : scope)
       if (ticket !== sequence.current) return
-      setOptions(available.map((t) => ({ id: t.id, name: t.name })))
-      const chosen = scope === 'all' ? available : available.filter((t) => t.id === scope)
-      if (!chosen.length) throw Error('暂无已发布的正式赛事')
-      const datasets = await Promise.all(
-        chosen.map((t) => productRepository.getCompetitionData(t.id)),
-      )
-      const labels: Record<string, string> = {}
-      const schedule = datasets.flatMap((dataset, index) =>
-        dataset.schedule.map((match) => {
-          const tournament = chosen[index]!,
-            competition = catalog.competitions.find(
-              (c) => c.id === tournament.competitionDefinitionId,
-            )
-          labels[match.id] = nativeFocusLabel(
-            {
-              ...match,
-              focusCupName: competition?.cupName || match.cupName || '',
-            },
-            tournament.name,
-          ).replace(/小组([A-Z])/, '$1组')
-          return match
-        }),
-      )
-      if (ticket !== sequence.current) return
+      if (!response.tournaments.length && !response.schedule.length) {
+        throw Error('暂无已发布的正式赛事')
+      }
+      if (scope === 'all') {
+        setOptions(response.tournaments.map((t) => ({ id: t.id, name: t.name })))
+      }
       setState({
-        data: { ...datasets[0]!, schedule, labels, scopeKey: scope },
+        data: buildScheduleData(response, scope),
         error: '',
         loading: false,
       })
@@ -97,14 +132,30 @@ export default function NativeSchedulePage() {
   useNativeRefreshTask(load, true)
   useEffect(() => {
     void load()
+    const unsubscribe = subscribeProductUpdates(
+      (path) => path === schedulePath,
+      () => {
+        const fresh = peekNativeProduct<PublicScheduleResponse>(schedulePath)
+        if (!fresh) return
+        if (scope === 'all') {
+          setOptions(fresh.tournaments.map((t) => ({ id: t.id, name: t.name })))
+        }
+        setState({
+          data: buildScheduleData(fresh, scope),
+          error: '',
+          loading: false,
+        })
+      },
+    )
     return () => {
       sequence.current++
+      unsubscribe()
     }
-  }, [load])
+  }, [load, schedulePath, scope])
   return (
     <PublicShell active="schedule">
       {state.loading && !state.data && <DataState kind="loading" title="正在读取所有赛程" />}
-      {state.error && (
+      {state.error && !state.data && (
         <DataState kind="error" title="赛程暂不可用" description={state.error} onRetry={load} />
       )}
       {state.data && (
@@ -136,12 +187,18 @@ function ScheduleContent({
   const [draft, setDraft] = useState(emptyScheduleFilter)
   const [filterOpen, setFilterOpen] = useState(false)
   const [selectOpen, setSelectOpen] = useState(false)
-  const [primary, setPrimary] = useState<TeamSummary | null>(null)
+  const [primary, setPrimary] = useState<TeamSummary | null>(() =>
+    readSession()
+      ? peekNativeProduct<{ primaryTeam: TeamSummary | null }>('/me/team-preferences')?.primaryTeam ?? null
+      : null,
+  )
+  const routeTournamentId =
+    data.tournamentId || (data as { tournament?: { id?: string } }).tournament?.id || ''
   useEffect(() => {
     let current = true
     if (readSession())
       void productRepository
-        .getTeamPreferences(data.tournament.id)
+        .getTeamPreferences(routeTournamentId || undefined)
         .then((value) => {
           if (current) setPrimary(value.primaryTeam)
         })
@@ -149,7 +206,7 @@ function ScheduleContent({
     return () => {
       current = false
     }
-  }, [data.tournament.id])
+  }, [routeTournamentId])
   const wide = nativeWideWindow(useNativeViewport())
   const matches = useMemo(
     () => filterNativeSchedule(data.schedule, filter, primary?.id),
@@ -160,6 +217,11 @@ function ScheduleContent({
     [matches, filter, today],
   )
   const initialDay = useMemo(() => nativeInitialScheduleDay(groups, today), [groups, today])
+  const defaultFocusDay = useMemo(() => {
+    const baseMatches = filterNativeSchedule(data.schedule, emptyScheduleFilter, primary?.id)
+    const baseGroups = nativeScheduleDayGroups(baseMatches, emptyScheduleFilter, today)
+    return nativeInitialScheduleDay(baseGroups, today)
+  }, [data.schedule, primary?.id, today])
   const guideTargetDay = useMemo(() => {
     if (!groups.length) return ''
     const initialGroup = groups.find(([date, items]) => date === initialDay && items.length > 0)
@@ -174,12 +236,15 @@ function ScheduleContent({
     () => groups.find(([date]) => date === guideTargetDay)?.[1]?.[0]?.id || '',
     [groups, guideTargetDay],
   )
-  const [listTarget, setListTarget] = useState(() => `native-schedule-day-${initialDay}`)
+  const [listTarget, setListTarget] = useState('')
+  const [listScrollTop, setListScrollTop] = useState<number | undefined>(undefined)
+  const [dateRailTarget, setDateRailTarget] = useState('')
   const [listHeight, setListHeight] = useState(0)
   const [positioned, setPositioned] = useState(false)
   const [guideArmed, setGuideArmed] = useState(isReporterGuideArmed)
   const [guideBox, setGuideBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   const initialized = useRef(false)
+  const listClearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
     const sync = (next: boolean) => setGuideArmed(Boolean(next))
     Taro.eventCenter?.on?.(reporterGuideEntryEvent, sync)
@@ -187,50 +252,112 @@ function ScheduleContent({
       Taro.eventCenter?.off?.(reporterGuideEntryEvent, sync)
     }
   }, [])
+  useEffect(() => () => cancelScheduleDefer(listClearTimer.current), [])
   const jumpToDay = (date: string) => {
+    cancelScheduleDefer(listClearTimer.current)
     setListTarget('')
-    Taro.nextTick(() => setListTarget(`native-schedule-day-${date}`))
+    Taro.nextTick(() => {
+      setListTarget(`native-schedule-day-${date}`)
+      let listRect: { top?: number } | null = null
+      let offset: { scrollTop?: number } | null = null
+      let dayRect: { top?: number } | null = null
+      Taro.createSelectorQuery()
+        .select('#native-guide-schedule-list')
+        .boundingClientRect((rect) => {
+          listRect = (rect as { top?: number } | null) ?? null
+        })
+        .select('#native-guide-schedule-list')
+        .scrollOffset((rect) => {
+          offset = (rect as { scrollTop?: number } | null) ?? null
+        })
+        .select(`#native-schedule-day-${date}`)
+        .boundingClientRect((rect) => {
+          dayRect = (rect as { top?: number } | null) ?? null
+        })
+        .exec(() => {
+          if (
+            listRect &&
+            typeof listRect.top === 'number' &&
+            dayRect &&
+            typeof dayRect.top === 'number'
+          ) {
+            const nextTop = Math.max(
+              0,
+              Math.round((offset?.scrollTop ?? 0) + (dayRect.top - listRect.top)),
+            )
+            setListScrollTop((prev) => (prev === nextTop ? nextTop + 1 : nextTop))
+          }
+        })
+      listClearTimer.current = scheduleDefer(() => {
+        setListTarget('')
+      }, 320)
+    })
   }
+  const jumpToDayRef = useRef(jumpToDay)
+  jumpToDayRef.current = jumpToDay
+  useEffect(() => {
+    if (!visible) return
+    const targetRail = `native-date-${filter.date || initialDay}`
+    setDateRailTarget('')
+    Taro.nextTick(() => setDateRailTarget(targetRail))
+  }, [visible, filter.date, initialDay])
   useEffect(() => {
     if (guideArmed && visible && positioned && guideTargetDay) {
-      jumpToDay(guideTargetDay)
+      jumpToDayRef.current(guideTargetDay)
     }
   }, [guideArmed, visible, positioned, guideTargetDay])
+  useEffect(() => {
+    const recenter = () => {
+      setFilter((value) => ({ ...value, date: '' }))
+      setDateRailTarget('')
+      Taro.nextTick(() => {
+        setDateRailTarget(`native-date-${defaultFocusDay}`)
+        jumpToDayRef.current(defaultFocusDay)
+      })
+    }
+    Taro.eventCenter?.on?.('xiaoqiu:native-schedule-recenter', recenter)
+    return () => {
+      Taro.eventCenter?.off?.('xiaoqiu:native-schedule-recenter', recenter)
+    }
+  }, [defaultFocusDay])
   useDidShow(() => setToday(nativeMatchDate(new Date().toISOString())))
   useEffect(() => {
     if (!visible || initialized.current) return
     let cancelled = false
-    // Keep the initial positioning out of view. Once placed, the native scroll view
-    // owns its position; returning to this mounted panel must never issue another jump.
-    Taro.nextTick(() =>
-      Taro.createSelectorQuery()
-        .select('.native-schedule-list')
-        .boundingClientRect((rect) => {
-          if (cancelled) return
-          const height = (rect as { height?: number })?.height
-          if (height) setListHeight(Math.ceil(height))
-          setListTarget('')
-        })
-        .exec(() =>
-          Taro.nextTick(() => {
+    const safetyTimer =
+      typeof setTimeout === 'function'
+        ? setTimeout(() => {
             if (cancelled) return
-            setListTarget(`native-schedule-day-${initialDay}`)
-            Taro.nextTick(() =>
-              Taro.createSelectorQuery()
-                .select('.native-schedule-list')
-                .scrollOffset(() => {
-                  if (cancelled) return
-                  initialized.current = true
-                  setPositioned(true)
-                  setListTarget('')
-                })
-                .exec(),
-            )
-          }),
-        ),
-    )
+            initialized.current = true
+            setPositioned(true)
+          }, 380)
+        : undefined
+    const timer = scheduleDefer(() => {
+      Taro.nextTick(() => {
+        if (cancelled) return
+        Taro.createSelectorQuery()
+          .select('.native-schedule-list')
+          .boundingClientRect((rect) => {
+            if (cancelled) return
+            const height = (rect as { height?: number } | null)?.height
+            if (height) setListHeight(Math.ceil(height))
+          })
+          .exec(() => {
+            if (cancelled) return
+            jumpToDayRef.current(initialDay)
+            scheduleDefer(() => {
+              if (cancelled) return
+              cancelScheduleDefer(safetyTimer)
+              initialized.current = true
+              setPositioned(true)
+            }, 90)
+          })
+      })
+    }, 40)
     return () => {
       cancelled = true
+      cancelScheduleDefer(timer)
+      cancelScheduleDefer(safetyTimer)
     }
   }, [visible, initialDay])
   const dates = [
@@ -343,7 +470,7 @@ function ScheduleContent({
         scrollX
         showScrollbar={false}
         enhanced
-        scrollIntoView={`native-date-${filter.date || initialDay}`}
+        scrollIntoView={dateRailTarget}
         scrollWithAnimation={false}
       >
         <View className="native-date-rail__items">
@@ -388,9 +515,13 @@ function ScheduleContent({
         id="native-guide-schedule-list"
         className="native-schedule-list"
         style={positioned ? '' : 'visibility:hidden;'}
+        {...(listScrollTop !== undefined ? { scrollTop: listScrollTop } : {})}
         scrollIntoView={listTarget}
         scrollWithAnimation={false}
         onScroll={() => {
+          if (initialized.current && listTarget) setListTarget('')
+        }}
+        onTouchStart={() => {
           if (initialized.current && listTarget) setListTarget('')
         }}
         scrollY
@@ -537,7 +668,7 @@ function ScheduleContent({
         <WideScheduleAside
           primary={primary}
           schedule={data.schedule}
-          tournamentId={data.tournament.id}
+          tournamentId={data.tournamentId}
           today={today}
         />
       )}

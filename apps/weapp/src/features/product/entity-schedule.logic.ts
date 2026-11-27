@@ -48,31 +48,70 @@ function compactCupName(match: MatchSummary): string {
   return match.title.match(/[\u4e00-\u9fa5]{2,6}杯/)?.[0] || ''
 }
 
-function compactRoundLabel(match: MatchSummary): string {
+function compactGroupCode(match: MatchSummary): string {
   const source = `${match.roundName || ''} ${match.title || ''} ${match.stageName || ''}`
-  const ko = knockoutRoundLabel(match)
-  if (ko) return ko.replace(/^(?:男足|女足)\s*/, '')
-  const round = source.match(/第\s*(\d+|[一二三四五六七八九十]+)\s*轮/)?.[1]
   const rawGroup =
     match.groupName ||
     match.homeTeam?.groupName ||
     source.match(/小组(?:赛)?\s*([A-Z])(?:组)?/i)?.[1] ||
     ''
-  const group = rawGroup
+  return rawGroup
     .replace(/^(?:小组|group)\s*/i, '')
     .replace(/组$/, '')
     .trim()
+}
+
+function compactRoundLabel(match: MatchSummary, fallbackRound?: string): string {
+  const source = `${match.roundName || ''} ${match.title || ''} ${match.stageName || ''}`
+  const ko = knockoutRoundLabel(match)
+  if (ko) return ko.replace(/^(?:男足|女足)\s*/, '')
+  const explicitRound = source.match(/第\s*(\d+|[一二三四五六七八九十]+)\s*轮/)?.[1]
+  const fallbackNum = fallbackRound?.match(/第\s*(\d+|[一二三四五六七八九十]+)\s*轮/)?.[1]
+  const round = explicitRound || fallbackNum
+  const group = compactGroupCode(match)
   if (group) return `${group}组${round ? `第${round}轮` : ''}`
   if (/小组|group/i.test(source)) return round ? `小组第${round}轮` : '小组赛'
   if (round) return `第${round}轮`
   return match.stageName?.trim() || ''
 }
 
-export function formatEntityRowSubMeta(match: MatchSummary): string {
+export function inferFallbackEntityRounds<T extends MatchSummary>(
+  matches: readonly T[],
+): Record<string, string> {
+  const result: Record<string, string> = {}
+  const buckets = new Map<string, T[]>()
+  for (const match of matches) {
+    if (match.stageType === 'KNOCKOUT' || knockoutRoundLabel(match)) continue
+    const source = `${match.roundName || ''} ${match.title || ''} ${match.stageName || ''}`
+    if (/第\s*(?:\d+|[一二三四五六七八九十]+)\s*轮/.test(source)) continue
+    const group = compactGroupCode(match)
+    if (!group) continue
+    const key = `${match.tournamentId}::${group.toUpperCase()}`
+    const list = buckets.get(key) ?? []
+    list.push(match)
+    buckets.set(key, list)
+  }
+  for (const list of buckets.values()) {
+    const ordered = [...list].sort((a, b) => kickoffMs(a) - kickoffMs(b) || a.id.localeCompare(b.id))
+    let round = 0
+    let lastDay = ''
+    for (const match of ordered) {
+      const day = entityMatchDate(match.scheduledStartAt)
+      if (!round || day !== lastDay) {
+        round += 1
+        lastDay = day
+      }
+      result[match.id] = `第${round}轮`
+    }
+  }
+  return result
+}
+
+export function formatEntityRowSubMeta(match: MatchSummary, fallbackRound?: string): string {
   const d = leagueDate(match.scheduledStartAt)
   const weekday = d ? `周${'日一二三四五六'[d.getUTCDay()]}` : ''
   const cup = compactCupName(match)
-  const round = compactRoundLabel(match)
+  const round = compactRoundLabel(match, fallbackRound)
   const live = match.status === 'LIVE' && match.livePhase ? (LIVE_PHASE_LABELS[match.livePhase] ?? '') : ''
   return [weekday, cup, round, live].filter(Boolean).join(' ')
 }
@@ -101,6 +140,7 @@ export interface GroupedEntitySchedule<T extends MatchSummary = MatchSummary> {
   focusMonthIndex: number
   focusMatchIndexInMonth: number
   hasUnstarted: boolean
+  inferredRounds: Record<string, string>
 }
 
 export function groupEntitySchedule<T extends MatchSummary>(
@@ -117,6 +157,7 @@ export function groupEntitySchedule<T extends MatchSummary>(
   const sorted = [...unique.values()].sort(
     (a, b) => kickoffMs(a) - kickoffMs(b) || a.id.localeCompare(b.id),
   )
+  const inferredRounds = inferFallbackEntityRounds(sorted)
 
   const byMonth = new Map<string, T[]>()
   for (const match of sorted) {
@@ -142,6 +183,7 @@ export function groupEntitySchedule<T extends MatchSummary>(
       focusMonthIndex: -1,
       focusMatchIndexInMonth: -1,
       hasUnstarted: false,
+      inferredRounds: {},
     }
   }
 
@@ -178,6 +220,7 @@ export function groupEntitySchedule<T extends MatchSummary>(
     focusMonthIndex,
     focusMatchIndexInMonth,
     hasUnstarted: Boolean(liveHit || upcomingDatedHit || anyUnstartedHit),
+    inferredRounds,
   }
 }
 

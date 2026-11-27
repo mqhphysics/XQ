@@ -204,7 +204,7 @@ export function NativeMainPager() {
           ? previous
           : new Set([...previous, ...neighbours(current)]),
       )
-    }, 150)
+    }, 800)
     return () => clearTimeout(timer)
   }, [current, settled])
   useEffect(() => {

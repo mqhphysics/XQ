@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  GUIDE_MATCH_ID,
   GUIDE_STEPS,
   GUIDE_STREAM_URL,
   createGuideMatchExperience,
   createGuideReportWorkspace,
+  createGuideTechnicalWorkspace,
   createInitialGuideMatch,
   reduceGuideMatch,
 } from './guide.logic.ts'
@@ -13,11 +15,13 @@ test('reporter guide uses real match entities without simulated wording and adva
   const serialized = JSON.stringify({
     steps: GUIDE_STEPS,
     match: createGuideMatchExperience(createInitialGuideMatch()),
+    technical: createGuideTechnicalWorkspace(),
   })
   assert.equal(/模拟|演示|示范/.test(serialized), false)
 
   let state = createInitialGuideMatch()
   assert.equal(state.step, 0)
+  assert.equal(state.startersConfirmed, false)
   assert.equal(GUIDE_STEPS.length, 4)
 
   state = reduceGuideMatch(state, { type: 'START_MATCH', nowIso: '2026-11-26T04:00:00.000Z' })
@@ -28,6 +32,9 @@ test('reporter guide uses real match entities without simulated wording and adva
   state = reduceGuideMatch(state, { type: 'SET_PHASE', phase: 'HALF_TIME' })
   assert.equal(state.livePhase, 'HALF_TIME')
   assert.equal(state.phaseChanged, true)
+
+  state = reduceGuideMatch(state, { type: 'ADVANCE_FROM_CLOCK' })
+  assert.equal(state.step, 2)
 
   state = reduceGuideMatch(state, { type: 'SET_STREAM', url: GUIDE_STREAM_URL })
   assert.equal(state.liveStreamUrl, GUIDE_STREAM_URL)
@@ -60,14 +67,33 @@ test('reporter guide uses real match entities without simulated wording and adva
     starters: { HOME: ['gh-1', 'gh-2'], AWAY: ['ga-1', 'ga-2'] },
   })
   assert.equal(state.status, 'FINISHED')
+  assert.equal(state.startersConfirmed, true)
   assert.equal(state.homeScore, 1)
   assert.equal(state.awayPenaltyScore, 4)
   assert.equal(state.step, 3)
 
+  state = reduceGuideMatch(state, {
+    type: 'SET_REVIEWS',
+    reviews: {
+      averageRating: 5,
+      ratingCount: 1,
+      ratingDistribution: [{ rating: 5, count: 1 }],
+      viewerReview: { rating: 5, body: null },
+      comments: [],
+    },
+  })
+
   const matchExp = createGuideMatchExperience(state)
   assert.equal(matchExp.events.length, 1)
   assert.equal(matchExp.penaltyShootout?.kicks.length, 1)
+  assert.equal(matchExp.lineups[0]?.lineupSource, 'CONFIRMED_MATCH_LINEUP')
+  assert.equal(matchExp.reviews.ratingCount, 1)
   assert.equal(createGuideReportWorkspace(state).officialResult.status, 'FINISHED')
+
+  const technical = createGuideTechnicalWorkspace()
+  assert.equal(technical.matchId, GUIDE_MATCH_ID)
+  assert.equal(technical.canRecord, true)
+  assert.equal(technical.teams.length, 2)
 
   state = reduceGuideMatch(state, { type: 'OPEN_TECH' })
   assert.equal(state.completed, true)

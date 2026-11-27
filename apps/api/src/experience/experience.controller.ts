@@ -111,6 +111,30 @@ export class ExperienceController {
     )
   }
 
+  @Get('public/schedule')
+  @ApiQuery({ name: 'tournamentId', type: String, required: false })
+  @PublicOrganizationHeader()
+  @ApiOkResponse({
+    description: '一次返回正式赛事列表及精简赛程，供赛程页与焦点赛事轻量拉取',
+    schema: {
+      type: 'object',
+      additionalProperties: true,
+      required: ['tournaments', 'schedule', 'updatedAt'],
+      properties: {
+        tournaments: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        schedule: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        updatedAt: { type: 'string', format: 'date-time' },
+      },
+    },
+  })
+  @ApiOperation({ summary: '轻量读取全部或指定正式赛事赛程' })
+  schedule(
+    @Req() request: RequestWithId,
+    @Query('tournamentId') tournamentId: string | undefined,
+  ) {
+    return this.experienceService.getPublicSchedule(getOrganizationId(request), tournamentId)
+  }
+
   @Get('public/tournaments/:tournamentId/competition-data')
   @PublicOrganizationHeader()
   @ApiOkResponse({

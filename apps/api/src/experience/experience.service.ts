@@ -15,6 +15,7 @@ import { documentMatchLineup } from './document-match-lineup'
 import { playerSchedule, teamFixtureScope } from './player-schedule'
 import { rankScorers } from './scorer-board'
 import { fixtureRoundName } from './fixture-round'
+import { inferGroupRoundNames } from './group-round'
 import {
   competitionAnnouncementKey,
   featuredHomeMatches,
@@ -223,7 +224,7 @@ export class ExperienceService {
         mapPost(post, session?.userId),
       ),
       platformAnnouncements: platformPosts.map((post) => mapPost(post, session?.userId)),
-      focusMatches: featuredHomeMatches(matches).map(mapMatch),
+      focusMatches: featuredHomeMatches(matches).map((match) => mapMatch(match)),
       teams: directoryTeams.map((team) => ({
         ...mapTeam(
           withSeasonTeamProfile(team, registrationByTeam.get(team.id)?.teamProfileSnapshot),
@@ -491,7 +492,7 @@ export class ExperienceService {
           { text: match.venue?.name, weight: 1 },
         ],
         8,
-      ).map(mapMatch),
+      ).map((match) => mapMatch(match)),
       posts: rankPublicSearch(
         posts,
         query,
@@ -678,6 +679,7 @@ export class ExperienceService {
       string,
       { id: string; name: string; number: number; matches: unknown[] }
     >()
+    const inferredRounds = inferGroupRoundNames(matches)
     for (const match of matches.filter((item) => item.stage?.type === 'KNOCKOUT')) {
       const roundKey = match.round?.id ?? `round-${match.title}`
       const round = bracketRounds.get(roundKey) ?? {
@@ -687,7 +689,7 @@ export class ExperienceService {
         matches: [],
       }
       round.matches.push({
-        ...mapResultMatch(match, resultContext.official),
+        ...mapResultMatch(match, resultContext.official, inferredRounds.get(match.id)),
         homePlaceholder: match.homeTeam ? null : knockoutPlaceholder(match.matchCode, 'home'),
         awayPlaceholder: match.awayTeam ? null : knockoutPlaceholder(match.matchCode, 'away'),
       })
@@ -704,7 +706,9 @@ export class ExperienceService {
         status: tournament.status,
       },
       seasons,
-      schedule: matches.map((match) => mapResultMatch(match, resultContext.official)),
+      schedule: matches.map((match) =>
+        mapResultMatch(match, resultContext.official, inferredRounds.get(match.id)),
+      ),
       groups,
       qualification: resultContext.rules
         ? {
@@ -735,16 +739,92 @@ export class ExperienceService {
     }
   }
 
+  async getPublicSchedule(organizationId: string, tournamentId?: string) {
+    if (tournamentId !== undefined && !/^[0-9a-f-]{36}$/i.test(tournamentId)) {
+      throw new ApiHttpException(HttpStatus.BAD_REQUEST, {
+        code: ERROR_CODES.BAD_REQUEST,
+        message: '赛事选择必须是单个 UUID',
+      })
+    }
+    const tournaments = await this.prisma.tournament.findMany({
+      where: {
+        organizationId,
+        status: 'PUBLISHED',
+        organization: { status: 'ACTIVE' },
+        season: { organizationId },
+        ...(tournamentId
+          ? { id: tournamentId }
+          : {
+              tournamentCode: { not: { startsWith: 'DEMO-' } },
+              name: { not: { contains: '演示' } },
+            }),
+      },
+      include: { season: true, competitionDefinition: true },
+      orderBy: [
+        { featuredAt: { sort: 'desc', nulls: 'last' } },
+        { season: { startsOn: { sort: 'desc', nulls: 'last' } } },
+        { createdAt: 'desc' },
+        { id: 'desc' },
+      ],
+    })
+    if (tournamentId && !tournaments.length) throw notFound('赛事不存在')
+    const chosenIds = tournaments.map((t) => t.id)
+    const matches = chosenIds.length
+      ? await this.prisma.match.findMany({
+          where: { organizationId, tournamentId: { in: chosenIds }, status: { not: 'DRAFT' } },
+          include: { ...matchSummaryInclude, stage: true, group: true, round: true },
+          orderBy: [{ scheduledStartAt: 'asc' }, { sortOrder: 'asc' }],
+        })
+      : []
+    const officialByTournament = await this.batchOfficialResults(
+      organizationId,
+      tournaments,
+      this.prisma,
+    )
+    const inferredRounds = inferGroupRoundNames(matches)
+    return {
+      tournaments: tournaments.map((t) => ({
+        id: t.id,
+        name: t.name,
+        cupName:
+          t.competitionDefinition?.cupName ??
+          t.name
+            .split('·')[0]!
+            .replace(/（[男女]足）$/, '')
+            .trim(),
+        gender: t.competitionDefinition?.gender ?? '',
+        seasonName: t.season.name,
+        status: t.status,
+      })),
+      schedule: matches.map((match) =>
+        mapResultMatch(
+          match,
+          officialByTournament.get(match.tournamentId) ?? null,
+          inferredRounds.get(match.id),
+        ),
+      ),
+      updatedAt: new Date(
+        Math.max(
+          0,
+          ...tournaments.map((t) => t.updatedAt.getTime()),
+          ...matches.map((m) => m.updatedAt.getTime()),
+        ),
+      ).toISOString(),
+    }
+  }
+
   async getTeamDashboard(
     organizationId: string,
     teamId: string,
     tournamentId?: string,
     authorization?: string,
   ) {
-    return this.prisma.$transaction(
-      (prisma) =>
-        this.getTeamDashboardSnapshot(organizationId, teamId, tournamentId, authorization, prisma),
-      { isolationLevel: 'RepeatableRead' },
+    return this.getTeamDashboardSnapshot(
+      organizationId,
+      teamId,
+      tournamentId,
+      authorization,
+      this.prisma,
     )
   }
 
@@ -753,7 +833,7 @@ export class ExperienceService {
     teamId: string,
     tournamentId: string | undefined,
     authorization: string | undefined,
-    prisma: Prisma.TransactionClient,
+    prisma: Prisma.TransactionClient | PrismaService,
   ) {
     const session = await this.authService.getSession(authorization)
     const viewerUserId = session?.organizationId === organizationId ? session.userId : undefined
@@ -1025,7 +1105,27 @@ export class ExperienceService {
     const playerStats = new Map(
       buildPlayerStats(events, appearances).map((item) => [item.id, item]),
     )
-    const fixedCaptain = (await fixedCaptainFacts(prisma, organizationId, [team.id]))[0]
+    const extraTournamentIds = [...new Set(allMatches.map((m) => m.tournamentId))].filter(
+      (id) => id !== selectedTournamentId,
+    )
+    const [extraTournaments, fixedCaptain] = await Promise.all([
+      extraTournamentIds.length
+        ? prisma.tournament.findMany({
+            where: { organizationId, id: { in: extraTournamentIds } },
+            select: { id: true, tournamentCode: true },
+          })
+        : Promise.resolve([]),
+      fixedCaptainFacts(prisma, organizationId, [team.id]).then((rows) => rows[0]),
+    ])
+    const officialByTournament = await this.batchOfficialResults(
+      organizationId,
+      extraTournaments,
+      prisma,
+    )
+    if (resultContext.official) {
+      officialByTournament.set(selectedTournamentId, resultContext.official)
+    }
+    const inferredRounds = inferGroupRoundNames(allMatches)
     const memberPositions = new Map(
       memberships.map((membership) => [membership.playerProfileId, membership.position]),
     )
@@ -1060,7 +1160,11 @@ export class ExperienceService {
         .filter((match) => match.status === MatchStatus.FINISHED)
         .reverse()
         .map((match) =>
-          mapResultMatch(match, match.tournamentId === selectedTournamentId ? resultContext.official : null),
+          mapResultMatch(
+            match,
+            officialByTournament.get(match.tournamentId) ?? null,
+            inferredRounds.get(match.id),
+          ),
         ),
       upcomingMatches: allMatches
         .filter(
@@ -1076,7 +1180,11 @@ export class ExperienceService {
               (b.scheduledStartAt?.getTime() ?? Infinity),
         )
         .map((match) =>
-          mapResultMatch(match, match.tournamentId === selectedTournamentId ? resultContext.official : null),
+          mapResultMatch(
+            match,
+            officialByTournament.get(match.tournamentId) ?? null,
+            inferredRounds.get(match.id),
+          ),
         ),
       roster: roster.map((entry) => {
         const player = entry.playerProfile
@@ -1109,10 +1217,12 @@ export class ExperienceService {
   ) {
     const session = await this.authService.getSession(authorization)
     const viewerUserId = session?.organizationId === organizationId ? session.userId : undefined
-    return this.prisma.$transaction(
-      (prisma) =>
-        this.getPlayerSnapshot(organizationId, playerId, tournamentId, prisma, viewerUserId),
-      { isolationLevel: 'RepeatableRead' },
+    return this.getPlayerSnapshot(
+      organizationId,
+      playerId,
+      tournamentId,
+      this.prisma,
+      viewerUserId,
     )
   }
 
@@ -1120,7 +1230,7 @@ export class ExperienceService {
     organizationId: string,
     playerId: string,
     tournamentId: string | undefined,
-    prisma: Prisma.TransactionClient,
+    prisma: Prisma.TransactionClient | PrismaService,
     viewerUserId?: string,
   ) {
     const blocked = await blockedUserIds(prisma, organizationId, viewerUserId)
@@ -1289,6 +1399,17 @@ export class ExperienceService {
     )
     const snapshot = player.snapshotEntries[0]
     const activeMembership = player.teamMemberships.find((row) => row.status === 'ACTIVE')
+    const orgTeams = await prisma.team.findMany({
+      where: { organizationId },
+      select: {
+        id: true,
+        teamCode: true,
+        name: true,
+        shortName: true,
+        collegeName: true,
+        crestUrl: true,
+      },
+    })
     const scheduleSnapshotFilter: Prisma.RosterSnapshotWhereInput = multiCupSchedule
       ? {
           organizationId,
@@ -1301,11 +1422,97 @@ export class ExperienceService {
           teamRegistration: { organizationId, status: 'APPROVED' },
         }
       : snapshotScope
-    const [fixtures, documented, confirmedPlans, scheduleSnapshots] = await Promise.all([
+    const playerSnapshotRows = await prisma.rosterSnapshot.findMany({
+      where: {
+        ...scheduleSnapshotFilter,
+        entries: { some: { playerProfileId: playerId } },
+      },
+      select: {
+        teamId: true,
+        tournamentId: true,
+        lockedAt: true,
+        entries: {
+          include: { playerProfile: { select: { position: true, avatarUrl: true } } },
+          orderBy: { sortOrder: 'asc' },
+        },
+      },
+      orderBy: [{ lockedAt: 'desc' }, { snapshotVersion: 'desc' }],
+    })
+    const removedTeamIds = new Set(
+      player.teamMemberships.filter((m) => m.status === 'REMOVED').map((m) => m.teamId),
+    )
+    const baseTeamIds = new Set<string>([
+      ...player.teamMemberships.map((m) => m.teamId),
+      ...playerSnapshotRows.map((s) => s.teamId),
+    ])
+    const relatedTeamIds = new Set<string>(baseTeamIds)
+    const effectiveMemberships: Array<{
+      teamId: string
+      joinedAt: Date
+      removedAt: Date | null
+      status: string
+    }> = player.teamMemberships.map((m) => ({
+      teamId: m.teamId,
+      joinedAt: m.joinedAt,
+      removedAt: m.removedAt,
+      status: m.status,
+    }))
+    for (const membership of player.teamMemberships) {
+      if (membership.status !== 'ACTIVE') continue
+      const teamInfo = orgTeams.find((t) => t.id === membership.teamId)
+      if (!teamInfo) continue
+      const { scheduleTeamIds } = resolveTeamConstituents(teamInfo, orgTeams)
+      for (const relId of scheduleTeamIds) {
+        relatedTeamIds.add(relId)
+        if (relId !== membership.teamId && !effectiveMemberships.some((m) => m.teamId === relId)) {
+          effectiveMemberships.push({
+            teamId: relId,
+            joinedAt: membership.joinedAt,
+            removedAt: membership.removedAt,
+            status: membership.status,
+          })
+        }
+      }
+    }
+    for (const snapRow of playerSnapshotRows) {
+      if (removedTeamIds.has(snapRow.teamId)) continue
+      const teamInfo = orgTeams.find((t) => t.id === snapRow.teamId)
+      if (!teamInfo) continue
+      const { scheduleTeamIds } = resolveTeamConstituents(teamInfo, orgTeams)
+      for (const relId of scheduleTeamIds) {
+        relatedTeamIds.add(relId)
+        if (relId !== snapRow.teamId && !effectiveMemberships.some((m) => m.teamId === relId)) {
+          effectiveMemberships.push({
+            teamId: relId,
+            joinedAt: snapRow.lockedAt ?? new Date(0),
+            removedAt: null,
+            status: 'ACTIVE',
+          })
+        }
+      }
+    }
+    const scheduleTeamIdList = [...relatedTeamIds]
+    const fixtureTeamWhere: Prisma.MatchWhereInput = scheduleTeamIdList.length
+      ? {
+          OR: [
+            { homeTeamId: { in: scheduleTeamIdList } },
+            { awayTeamId: { in: scheduleTeamIdList } },
+            { appearances: { some: { playerId } } },
+            { events: { some: { OR: [{ playerId }, { relatedPlayerId: playerId }] } } },
+          ],
+        }
+      : {
+          OR: [
+            { appearances: { some: { playerId } } },
+            { events: { some: { OR: [{ playerId }, { relatedPlayerId: playerId }] } } },
+          ],
+        }
+    const [fixtures, scheduleSnapshots] = await Promise.all([
       prisma.match.findMany({
         where: {
           organizationId,
           status: { not: 'DRAFT' },
+          ...fixtureTeamWhere,
           ...(multiCupSchedule
             ? {
                 tournament: {
@@ -1319,66 +1526,90 @@ export class ExperienceService {
         include: { ...matchSummaryInclude, stage: true, group: true, round: true },
         orderBy: [{ scheduledStartAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }],
       }),
-      prisma.auditLog.findMany({
-        where: {
-          organizationId,
-          action: {
-            in: ['MATCH_DOCUMENT_LINEUP_RECORDED', 'MATCH_DOCUMENT_PARTICIPATION_RECORDED'],
-          },
-          targetType: 'Match',
-          actorType: 'ADMIN',
-          source: 'OFFICIAL_MATCH_DOCUMENT',
-          ...(multiCupSchedule
-            ? {}
-            : { afterSummary: { path: ['tournamentId'], equals: selectedTournamentId } }),
-        },
-        orderBy: { createdAt: 'desc' },
-        select: { targetId: true, afterSummary: true },
-      }),
-      prisma.teamLineupPlan.findMany({
-        where: {
-          organizationId,
-          ...(multiCupSchedule ? {} : { tournamentId: selectedTournamentId }),
-          kind: 'MATCH_LINEUP',
-          confirmedAt: { not: null },
-        },
-        include: {
-          confirmedRevision: {
+      scheduleTeamIdList.length
+        ? prisma.rosterSnapshot.findMany({
+            where: {
+              ...scheduleSnapshotFilter,
+              teamId: { in: scheduleTeamIdList },
+              entries: { some: { playerProfileId: playerId } },
+            },
+            select: {
+              teamId: true,
+              tournamentId: true,
+              lockedAt: true,
+              entries: {
+                include: { playerProfile: { select: { position: true, avatarUrl: true } } },
+                orderBy: { sortOrder: 'asc' },
+              },
+            },
+            orderBy: [{ lockedAt: 'desc' }, { snapshotVersion: 'desc' }],
+          })
+        : Promise.resolve([]),
+    ])
+    const fixtureIds = fixtures.map((f) => f.id)
+    const fixtureTournamentIds = [...new Set(fixtures.map((f) => f.tournamentId))].filter(
+      (id) => id !== selectedTournamentId,
+    )
+    const [documented, confirmedPlans, extraFixtureTournaments] = fixtureIds.length
+      ? await Promise.all([
+          prisma.auditLog.findMany({
+            where: {
+              organizationId,
+              targetType: 'Match',
+              targetId: { in: fixtureIds },
+              action: {
+                in: ['MATCH_DOCUMENT_LINEUP_RECORDED', 'MATCH_DOCUMENT_PARTICIPATION_RECORDED'],
+              },
+              actorType: 'ADMIN',
+              source: 'OFFICIAL_MATCH_DOCUMENT',
+              ...(multiCupSchedule
+                ? {}
+                : { afterSummary: { path: ['tournamentId'], equals: selectedTournamentId } }),
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { targetId: true, afterSummary: true },
+          }),
+          prisma.teamLineupPlan.findMany({
+            where: {
+              organizationId,
+              matchId: { in: fixtureIds },
+              ...(multiCupSchedule ? {} : { tournamentId: selectedTournamentId }),
+              kind: 'MATCH_LINEUP',
+              confirmedAt: { not: null },
+            },
             include: {
-              rosterSnapshot: {
+              confirmedRevision: {
                 include: {
-                  entries: {
+                  rosterSnapshot: {
                     include: {
-                      playerProfile: { select: { position: true, avatarUrl: true } },
+                      entries: {
+                        include: {
+                          playerProfile: { select: { position: true, avatarUrl: true } },
+                        },
+                      },
                     },
                   },
                 },
               },
             },
-          },
-        },
-      }),
-      prisma.rosterSnapshot.findMany({
-        where: {
-          ...scheduleSnapshotFilter,
-          team: {
-            rosterSnapshots: {
-              some: { ...scheduleSnapshotFilter, entries: { some: { playerProfileId: playerId } } },
-            },
-          },
-        },
-        select: {
-          teamId: true,
-          tournamentId: true,
-          lockedAt: true,
-          entries: {
-            include: { playerProfile: { select: { position: true, avatarUrl: true } } },
-            orderBy: { sortOrder: 'asc' },
-          },
-        },
-        orderBy: [{ lockedAt: 'desc' }, { snapshotVersion: 'desc' }],
-      }),
-    ])
+          }),
+          fixtureTournamentIds.length
+            ? prisma.tournament.findMany({
+                where: { organizationId, id: { in: fixtureTournamentIds } },
+                select: { id: true, tournamentCode: true },
+              })
+            : Promise.resolve([]),
+        ])
+      : [[], [], []]
+    const officialByTournament = await this.batchOfficialResults(
+      organizationId,
+      extraFixtureTournaments,
+      prisma,
+    )
+    if (resultContext.official) {
+      officialByTournament.set(selectedTournamentId, resultContext.official)
+    }
+    const inferredRounds = inferGroupRoundNames(fixtures)
     const starters = new Map<string, boolean | null>()
     const snapshotEntriesByTournamentTeam = new Map<
       string,
@@ -1433,7 +1664,7 @@ export class ExperienceService {
       )
         starters.set(plan.matchId, true)
     }
-    const belongsToTeam = teamFixtureScope(player.teamMemberships, scheduleSnapshots)
+    const belongsToTeam = teamFixtureScope(effectiveMemberships, scheduleSnapshots)
     const schedule = playerSchedule(
       fixtures,
       belongsToTeam,
@@ -1520,7 +1751,7 @@ export class ExperienceService {
             )?.teamId ??
             null
           const fallbackTeamIds = new Set([
-            ...player.teamMemberships.filter((m) => m.status === 'ACTIVE').map((m) => m.teamId),
+            ...effectiveMemberships.filter((m) => m.status === 'ACTIVE').map((m) => m.teamId),
             ...(snapshot ? [snapshot.rosterSnapshot.teamId] : []),
             ...scheduleSnapshots.map((s) => s.teamId),
           ])
@@ -1536,7 +1767,8 @@ export class ExperienceService {
           return {
             ...mapResultMatch(
               match,
-              match.tournamentId === selectedTournamentId ? resultContext.official : null,
+              officialByTournament.get(match.tournamentId) ?? null,
+              inferredRounds.get(match.id),
             ),
             starter,
             minutesPlayed,
@@ -3125,10 +3357,44 @@ export class ExperienceService {
     return selectPublicTournament(prisma, organizationId, tournamentId, selection)
   }
 
+  private async batchOfficialResults(
+    organizationId: string,
+    tournaments: ReadonlyArray<{ id: string; tournamentCode: string }>,
+    prisma: Prisma.TransactionClient | PrismaService,
+  ) {
+    const map = new Map<string, Awaited<ReturnType<ResultsService['readTournamentResults']>> | null>()
+    if (!this.resultsService || !tournaments.length) return map
+    const published = await prisma.competitionRuleVersion.findMany({
+      where: {
+        organizationId,
+        tournamentId: { in: tournaments.map((t) => t.id) },
+        status: 'PUBLISHED',
+      },
+      select: { tournamentId: true },
+    })
+    const hasRuleSet = new Set(published.map((r) => r.tournamentId))
+    await Promise.all(
+      tournaments.map(async (tournament) => {
+        if (!hasRuleSet.has(tournament.id)) return
+        try {
+          const official = await this.resultsService!.readTournamentResults(
+            organizationId,
+            tournament.id,
+            prisma as Prisma.TransactionClient,
+          )
+          map.set(tournament.id, official)
+        } catch {
+          map.set(tournament.id, null)
+        }
+      }),
+    )
+    return map
+  }
+
   private async resultContext(
     organizationId: string,
     tournament: { id: string; tournamentCode: string },
-    prisma: Prisma.TransactionClient,
+    prisma: Prisma.TransactionClient | PrismaService,
   ) {
     const legacyDemo =
       isDemoFixtureOrganization(organizationId) &&
@@ -3271,32 +3537,35 @@ function mapTeam(team: {
   }
 }
 
-function mapMatch(match: {
-  id: string
-  tournamentId: string
-  matchCode: string
-  title: string
-  status: MatchStatus
-  confirmedReportVersion?: number | null
-  livePhase?: string | null
-  liveStreamUrl?: string | null
-  scheduledStartAt: Date | null
-  homeScore: number | null
-  awayScore: number | null
-  homePenaltyScore: number | null
-  awayPenaltyScore: number | null
-  statusReason: string | null
-  homeTeam: Parameters<typeof mapTeam>[0] | null
-  awayTeam: Parameters<typeof mapTeam>[0] | null
-  venue: { id: string; name: string } | null
-  tournament?: {
-    name: string
-    competitionDefinition?: { cupName: string } | null
-  } | null
-  stage?: { id: string; name: string; type: string } | null
-  group?: { id: string; name: string } | null
-  round?: { id: string; name: string; roundNumber: number } | null
-}) {
+function mapMatch(
+  match: {
+    id: string
+    tournamentId: string
+    matchCode: string
+    title: string
+    status: MatchStatus
+    confirmedReportVersion?: number | null
+    livePhase?: string | null
+    liveStreamUrl?: string | null
+    scheduledStartAt: Date | null
+    homeScore: number | null
+    awayScore: number | null
+    homePenaltyScore: number | null
+    awayPenaltyScore: number | null
+    statusReason: string | null
+    homeTeam: Parameters<typeof mapTeam>[0] | null
+    awayTeam: Parameters<typeof mapTeam>[0] | null
+    venue: { id: string; name: string } | null
+    tournament?: {
+      name: string
+      competitionDefinition?: { cupName: string } | null
+    } | null
+    stage?: { id: string; name: string; type: string } | null
+    group?: { id: string; name: string } | null
+    round?: { id: string; name: string; roundNumber: number } | null
+  },
+  fallbackRoundName?: string | null,
+) {
   const tournamentName = match.tournament?.name ?? null
   const cupName =
     match.tournament?.competitionDefinition?.cupName ??
@@ -3331,15 +3600,16 @@ function mapMatch(match: {
     stageName: match.stage?.name ?? null,
     stageType: match.stage?.type ?? null,
     groupName: match.group?.name ?? null,
-    roundName: fixtureRoundName(match),
+    roundName: fixtureRoundName(match) ?? fallbackRoundName ?? null,
   }
 }
 
 function mapResultMatch(
   match: Parameters<typeof mapMatch>[0],
   official: Awaited<ReturnType<ResultsService['readTournamentResults']>> | null,
+  fallbackRoundName?: string | null,
 ) {
-  const mapped = mapMatch(match)
+  const mapped = mapMatch(match, fallbackRoundName)
   if (!official) return mapped
   const fact = official.confirmedResults.find((item) => item.id === match.id)
   if (fact)

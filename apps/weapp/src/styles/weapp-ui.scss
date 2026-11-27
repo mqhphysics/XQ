@@ -777,16 +777,29 @@ input.native-field.native-field {
 }
 .native-entity-schedule {
   width: 100%;
+  box-sizing: border-box;
+}
+.native-entity-schedule__card {
+  width: 100%;
   background: #ffffff;
   border: 1.5px solid #dfe6dc;
   border-radius: 20px;
+  overflow: hidden;
   box-sizing: border-box;
 }
 .native-entity-schedule--card {
-  overflow: hidden;
+  background: transparent;
+  border: 0;
 }
 .native-entity-schedule--scroll {
-  min-height: 360px;
+  min-height: 260px;
+  background: transparent;
+  border: 0;
+}
+.native-entity-schedule__spacer {
+  width: 100%;
+  background: transparent;
+  pointer-events: none;
 }
 .native-entity-month {
   width: 100%;
@@ -820,16 +833,16 @@ input.native-field.native-field {
   flex-direction: column;
   background: #ffffff;
 }
-page .public-app .native-entity-row.native-entity-row {
+.native-entity-row.native-entity-row {
   display: grid;
-  grid-template-columns: 192px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
   align-items: center;
-  column-gap: 10px;
+  column-gap: 8px;
   width: 100%;
-  height: auto;
+  height: 108px;
   min-height: 108px;
   margin: 0;
-  padding: 16px 18px;
+  padding: 14px 16px;
   border: 0;
   border-bottom: 1px solid #eef2ec;
   border-radius: 0;
@@ -839,21 +852,17 @@ page .public-app .native-entity-row.native-entity-row {
   font-weight: 400;
   box-sizing: border-box;
 }
-page .public-app .native-entity-row.native-entity-row::after {
-  display: none;
-  border: 0;
-}
-page .public-app .native-entity-row.native-entity-row:last-child {
+.native-entity-row.native-entity-row:last-child {
   border-bottom: 0;
 }
-page .public-app .native-entity-month:last-child .native-entity-row.native-entity-row:last-child {
+.native-entity-month:last-child .native-entity-row.native-entity-row:last-child {
   border-bottom-left-radius: 18px;
   border-bottom-right-radius: 18px;
 }
-page .public-app .native-entity-row.native-entity-row--press {
+.native-entity-row.native-entity-row--press {
   background: #f5f8f4;
 }
-page .public-app .native-entity-row.native-entity-row.is-live {
+.native-entity-row.native-entity-row.is-live {
   background: #fffdfb;
 }
 .native-entity-row__info {
@@ -905,9 +914,9 @@ page .public-app .native-entity-row.native-entity-row.is-live {
 }
 .native-entity-row__matchup {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 86px minmax(0, 1fr);
   align-items: center;
-  column-gap: 8px;
+  column-gap: 6px;
   min-width: 0;
 }
 .native-entity-row__side {
@@ -953,8 +962,8 @@ page .public-app .native-entity-row.native-entity-row.is-live {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 78px;
-  max-width: 92px;
+  min-width: 74px;
+  max-width: 86px;
   height: 42px;
   padding: 0 11px;
   border-radius: 10px;

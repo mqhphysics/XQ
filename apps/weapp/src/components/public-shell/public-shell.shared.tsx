@@ -117,6 +117,7 @@ export function PublicShell({
   )
   const [navigatingTo, setNavigatingTo] = useState<PublicSection | null>(null)
   const [nativeTeamReplay, setNativeTeamReplay] = useState(0)
+  const lastScheduleTapAt = useRef(0)
   const shellRef = useRef<HTMLElement | null>(null)
   const normalizedActive = active === 'teams' ? 'team' : active === 'tournaments' ? 'data' : active
   const selectedNavItem = navigatingTo ?? normalizedActive
@@ -249,6 +250,15 @@ export function PublicShell({
     } else {
       if (section === normalizedActive && !showBack) {
         if (section === 'team') setNativeTeamReplay((value) => value + 1)
+        if (section === 'schedule') {
+          const now = Date.now()
+          if (now - lastScheduleTapAt.current < 350) {
+            lastScheduleTapAt.current = 0
+            Taro.eventCenter.trigger('xiaoqiu:native-schedule-recenter')
+          } else {
+            lastScheduleTapAt.current = now
+          }
+        }
         Taro.eventCenter.trigger('xiaoqiu:native-section-reselect', section)
         onActiveReselect?.()
       } else

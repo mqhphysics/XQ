@@ -29,3 +29,12 @@ test('markStale keeps data for rendering but stops treating it as fresh', () => 
   copy.restore(cache.entries())
   assert.deepEqual(copy.peek('schedule', 10_000, 1_300), { n: 2 })
 })
+
+test('markStaleMatching only invalidates matching keys while preserving unrelated entries', () => {
+  const cache = createGetCache()
+  cache.put('native:org:u:t /public/schedule', { list: 1 }, undefined, 1_000)
+  cache.put('native:org:u:t /public/posts/p1', { post: 1 }, undefined, 1_000)
+  cache.markStaleMatching((key) => key.includes('/public/schedule'))
+  assert.equal(cache.fresh('native:org:u:t /public/schedule', 10_000, 1_100), false)
+  assert.equal(cache.fresh('native:org:u:t /public/posts/p1', 10_000, 1_100), true)
+})

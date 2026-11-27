@@ -121,7 +121,7 @@
 .native-match-clock__phases {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 10px;
 }
 .native-match-clock__phase-btn.native-match-clock__phase-btn {

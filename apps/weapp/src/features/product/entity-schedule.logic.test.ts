@@ -211,3 +211,23 @@ test('resolveEntityScorePill colors win/draw/loss from team and joint-team persp
     tone: 'warning',
   })
 })
+
+test('groupEntitySchedule infers group round numbers as fallback when server roundName is absent', () => {
+  const m1 = makeMatch('r1', {
+    tournamentId: 'jk',
+    groupName: 'B组',
+    roundName: null,
+    scheduledStartAt: '2026-11-24T04:20:00Z',
+  })
+  const m2 = makeMatch('r2', {
+    tournamentId: 'jk',
+    groupName: 'B组',
+    roundName: null,
+    scheduledStartAt: '2026-11-28T04:20:00Z',
+  })
+  const grouped = groupEntitySchedule([m2, m1], '2026-11-27')
+  assert.equal(grouped.inferredRounds.r1, '第1轮')
+  assert.equal(grouped.inferredRounds.r2, '第2轮')
+  assert.equal(formatEntityRowSubMeta(m1, grouped.inferredRounds.r1), '周二 计科杯 B组第1轮')
+  assert.equal(formatEntityRowSubMeta(m2, grouped.inferredRounds.r2), '周六 计科杯 B组第2轮')
+})

@@ -193,27 +193,74 @@
 }
 .native-report-starters {
   margin-top: 22px;
-  padding: 18px;
+  padding: 0;
   border: 2px solid #dce5d8;
   border-radius: 16px;
   background: #fbfcf8;
+  overflow: hidden;
 }
-.native-report-starters__toggle.native-button {
+.native-report-starters.is-open {
+  padding-bottom: 18px;
+}
+.native-report-starters__toggle.native-report-starters__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   width: 100%;
+  min-height: 76px;
   margin: 0;
-  min-height: 68px;
+  padding: 14px 20px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #294834;
   font-size: 26px;
+  font-weight: 600;
   line-height: 1.4;
+  text-align: left;
+}
+.native-report-starters__toggle::after {
+  border: 0;
+}
+.native-report-starters__toggle-text {
+  flex: 1;
+  min-width: 0;
+}
+.native-select__chevron.is-open {
+  transform: rotate(-135deg);
+  margin-top: 4px;
 }
 .native-report-starters__team {
   margin-top: 16px;
+  padding: 0 18px;
+}
+.native-report-starters__team-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
 }
 .native-report-starters__team-title {
   display: block;
-  margin-bottom: 10px;
+  margin: 0;
   color: #365b38;
   font-size: 25px;
   font-weight: 700;
+}
+.native-report-starters__preset.native-button {
+  flex: none;
+  margin: 0;
+  min-height: 50px;
+  line-height: 48px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1.5px solid #8eb897;
+  background: #eef6ed;
+  color: #26593b;
+  font-size: 22px;
+  font-weight: 600;
 }
 .native-report-starters__chips {
   display: flex;
@@ -295,12 +342,31 @@
   font-size: 27px;
   font-weight: 700;
 }
-.native-official-sheet-card__progress {
+.native-official-sheet-card__upload-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin-top: 12px;
+}
+.native-official-sheet-card__progress {
+  flex: 1;
+  min-width: 0;
   height: 10px;
   border-radius: 999px;
   background: #dce8da;
   overflow: hidden;
+}
+.native-official-sheet-card__cancel.native-button {
+  flex: none;
+  margin: 0;
+  min-height: 48px;
+  line-height: 46px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1.5px solid #e3bdb9;
+  background: #fff4f3;
+  color: #a93b32;
+  font-size: 22px;
 }
 .native-official-sheet-card__progress-bar {
   height: 100%;

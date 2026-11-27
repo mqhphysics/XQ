@@ -1,16 +1,18 @@
 import { Button, RootPortal, Text, View } from '@tarojs/components'
-import Taro from '@tarojs/taro'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import Taro, { useDidShow } from '@tarojs/taro'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PublicShell } from '../../components/public-shell'
 import { NativeBackGuard } from '../../components/native-navigation/native-back-guard.weapp'
-import { nativeBack } from '../../features/native-navigation/index.weapp'
+import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeMatchReportDialog } from '../../features/match-report/editor.weapp'
 import { NativeMatchContent } from '../../pages/readonly-match-detail/screen.weapp'
 import '../../features/technical-statistics/entry.weapp.scss'
 import '../../features/getting-started/spotlight.weapp.scss'
 import '../../pages/readonly-match-detail/index.weapp.scss'
 import {
+  GUIDE_MATCH_ID,
   GUIDE_STEPS,
+  GUIDE_TECHNICAL_STORAGE_KEY,
   createGuideMatchExperience,
   createGuideReportWorkspace,
   createInitialGuideMatch,
@@ -40,9 +42,18 @@ export default function NativeReporterGuidePage() {
   const [state, setState] = useState(createInitialGuideMatch)
   const [clockModalOpen, setClockModalOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
+  const [completionModalOpen, setCompletionModalOpen] = useState(false)
   const [spotlightDismissed, setSpotlightDismissed] = useState(false)
   const [targetBox, setTargetBox] = useState<Box | null>(null)
   const [windowInfo, setWindowInfo] = useState(() => Taro.getWindowInfo())
+  const navigatedTechRef = useRef(false)
+
+  useDidShow(() => {
+    if (navigatedTechRef.current) {
+      navigatedTechRef.current = false
+      setCompletionModalOpen(true)
+    }
+  })
 
   const dispatch = useCallback((action: Parameters<typeof reduceGuideMatch>[1]) => {
     setState((prev) => reduceGuideMatch(prev, action))
@@ -58,7 +69,7 @@ export default function NativeReporterGuidePage() {
     return '#guide-target-report'
   }, [stepMeta.target])
 
-  const modalOpen = clockModalOpen || reportOpen
+  const modalOpen = clockModalOpen || reportOpen || completionModalOpen
   const spotlightVisible = !state.completed && !modalOpen && !spotlightDismissed
 
   useEffect(() => {
@@ -148,21 +159,26 @@ export default function NativeReporterGuidePage() {
     [state],
   )
 
+  const handleReplayGuide = () => {
+    try {
+      Taro.removeStorageSync(GUIDE_TECHNICAL_STORAGE_KEY)
+    } catch {
+      /* ignore local storage cleanup failure */
+    }
+    navigatedTechRef.current = false
+    setCompletionModalOpen(false)
+    setSpotlightDismissed(false)
+    dispatch({ type: 'RESET' })
+  }
+
   const handleTechClick = () => {
+    navigatedTechRef.current = true
     dispatch({ type: 'OPEN_TECH' })
-    void Taro.showModal({
-      title: '已完成信息录入引导',
-      content: '已体验开赛确认、赛况与直播设置、比赛信息录入与技术统计入口。可返回真实比赛页面开始录入。',
-      confirmText: '完成返回',
-      cancelText: '再看一遍',
-      success: (res) => {
-        if (res.confirm) {
-          void nativeBack()
-        } else {
-          dispatch({ type: 'RESET' })
-          setSpotlightDismissed(false)
-        }
-      },
+    void Taro.navigateTo({
+      url: `/recording/technical/index?matchId=${GUIDE_MATCH_ID}`,
+    }).catch(() => {
+      navigatedTechRef.current = false
+      setCompletionModalOpen(true)
     })
   }
 
@@ -217,6 +233,7 @@ export default function NativeReporterGuidePage() {
         <NativeMatchContent
           match={guideMatch}
           onUpdated={(updated) => {
+            dispatch({ type: 'SET_REVIEWS', reviews: updated.reviews })
             if (updated.reviews.viewerReview) {
               void Taro.showToast({ title: '已记录本次体验评分', icon: 'none' })
             }
@@ -224,28 +241,25 @@ export default function NativeReporterGuidePage() {
           onRefresh={async () => {}}
           guide={{
             clockButtonId: 'guide-target-clock',
-            onClockDialogChange: setClockModalOpen,
+            onClockDialogChange: (open) => {
+              setClockModalOpen(open)
+              if (!open) dispatch({ type: 'ADVANCE_FROM_CLOCK' })
+            },
             clockHandlers: clockHandlers as NonNullable<
               Parameters<typeof NativeMatchContent>[0]['guide']
             >['clockHandlers'],
           }}
         />
         {state.completed && (
-          <View className="native-reporter-guide__done-bar">
-            <Button
-              className="native-button"
-              onClick={() => {
-                dispatch({ type: 'RESET' })
-                setSpotlightDismissed(false)
-              }}
-            >
-              再看一遍
-            </Button>
-            <Button
-              className="native-button native-button--primary"
-              onClick={() => void nativeBack()}
-            >
-              完成返回
+          <View className="native-reporter-guide__summary">
+            <View className="native-reporter-guide__summary-copy">
+              <Text className="native-reporter-guide__summary-title">已完成信息录入引导</Text>
+              <Text className="native-reporter-guide__summary-desc">
+                本页数据仅保留在本机，可继续测试打卡、评分、录入信息与技术统计，左滑即可退出。
+              </Text>
+            </View>
+            <Button className="native-button" onClick={handleReplayGuide}>
+              重来一遍
             </Button>
           </View>
         )}
@@ -322,6 +336,30 @@ export default function NativeReporterGuidePage() {
             })
           }}
         />
+      )}
+      {completionModalOpen && (
+        <NativeDialog
+          title="已完成信息录入引导"
+          compact
+          onClose={() => setCompletionModalOpen(false)}
+          footer={
+            <>
+              <Button className="native-button" onClick={handleReplayGuide}>
+                重来一遍
+              </Button>
+              <Button
+                className="native-button native-button--primary"
+                onClick={() => setCompletionModalOpen(false)}
+              >
+                知道了
+              </Button>
+            </>
+          }
+        >
+          <Text className="native-note">
+            已体验开赛确认、赛况与直播设置、比赛信息录入与技术统计。点击「知道了」可继续停留在当前页面测试打卡、评分、录入信息或技术统计，左滑即可退出引导。
+          </Text>
+        </NativeDialog>
       )}
       <NativeBackGuard />
     </>

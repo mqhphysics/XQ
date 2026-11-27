@@ -18,10 +18,72 @@ import {
   MAX_OFFICIAL_SHEET_BYTES,
   OFFICIAL_SHEET_CHUNK_BYTES,
   type BeginOfficialSheetUploadDto,
+  type ImportOfficialSheetFromUrlDto,
   type OfficialSheetAiStatus,
   type OfficialSheetItemDto,
   type OfficialSheetMimeType,
 } from './official-sheet.dto'
+
+const ALLOWED_CLOUD_HOST_SUFFIXES = ['.tcb.qcloud.la', '.myqcloud.com', '.tcloudbase.com']
+
+export function assertSafeCloudMediaUrl(rawUrl: string): URL {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl.trim())
+  } catch {
+    throw badRequest('四官表云存储链接格式无效')
+  }
+  if (parsed.protocol !== 'https:') {
+    throw badRequest('四官表云存储链接仅支持 HTTPS')
+  }
+  if (parsed.port && parsed.port !== '443') {
+    throw badRequest('四官表云存储链接端口不被允许')
+  }
+  if (parsed.username || parsed.password) {
+    throw badRequest('四官表云存储链接不允许携带认证信息')
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (!ALLOWED_CLOUD_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length)) {
+    throw badRequest('四官表云存储域名不在安全白名单内')
+  }
+  return parsed
+}
+
+async function readStreamWithinLimit(response: Response, limitBytes: number): Promise<Buffer> {
+  const declaredLength = Number(response.headers.get('content-length') || 0)
+  if (Number.isFinite(declaredLength) && declaredLength > limitBytes) {
+    throw badRequest('四官表原图大小超过 25 MiB 上限')
+  }
+  if (!response.body) {
+    const ab = await response.arrayBuffer()
+    if (ab.byteLength < 1 || ab.byteLength > limitBytes) {
+      throw badRequest('四官表原图大小需在 1 B 至 25 MiB 之间')
+    }
+    return Buffer.from(ab)
+  }
+  const reader = response.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > limitBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw badRequest('四官表原图大小超过 25 MiB 上限')
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  if (total < 1) {
+    throw badRequest('云存储返回的四官表文件为空')
+  }
+  return Buffer.concat(chunks, total)
+}
 
 interface UploadManifest {
   matchId: string
@@ -317,107 +379,176 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
         throw badRequest('四官表文件总大小与上传声明不一致')
       }
 
-      let finalBuffer: Buffer = rawBuffer
-      let meta: sharp.Metadata
-      try {
-        meta = await sharp(rawBuffer, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
-      } catch {
-        throw badRequest('无法解析图片文件，请上传清晰的 JPG/PNG/WebP 原图')
-      }
-
-      const formatSpec = meta.format ? EXT_BY_FORMAT[meta.format] : undefined
-      if (!formatSpec || (meta.pages ?? 1) > 1) {
-        throw badRequest('四官表仅支持静态 JPG、PNG 或 WebP 原图')
-      }
-
-      let width = meta.width ?? 0
-      let height = meta.height ?? 0
-      if (width < 32 || height < 32) {
-        throw badRequest('图片分辨率过低，无法作为四官表原图存档')
-      }
-
-      // Preserve pixel dimensions & detail when EXIF orientation needs upright rotation.
-      if (meta.orientation && meta.orientation > 1) {
-        const rotated = sharp(rawBuffer, { limitInputPixels: 100_000_000 }).rotate()
-        if (formatSpec.ext === 'jpg') {
-          finalBuffer = await rotated.jpeg({ quality: 96, chromaSubsampling: '4:4:4' }).toBuffer()
-        } else if (formatSpec.ext === 'png') {
-          finalBuffer = await rotated.png({ compressionLevel: 6 }).toBuffer()
-        } else {
-          finalBuffer = await rotated.webp({ quality: 96 }).toBuffer()
-        }
-        const rotatedMeta = await sharp(finalBuffer, { limitInputPixels: 100_000_000 }).metadata()
-        width = rotatedMeta.width ?? width
-        height = rotatedMeta.height ?? height
-      }
-
-      const sha256 = createHash('sha256').update(finalBuffer).digest('hex')
-      const fileName = `${sha256}.${formatSpec.ext}`
-      const targetDir = resolve(
-        this.rootDirectory(),
-        assertUuidPath(session.organizationId, '组织标识'),
-        assertUuidPath(match.id, '比赛标识'),
+      const result = await this.persistRawSheetBuffer(
+        session,
+        match,
+        privilege,
+        rawBuffer,
+        cleanLabel,
+        requestId,
       )
-      await mkdir(targetDir, { recursive: true })
-      const targetFile = resolve(targetDir, fileName)
-      try {
-        await writeFile(targetFile, finalBuffer, { flag: 'wx' })
-      } catch (issue) {
-        if ((issue as NodeJS.ErrnoException).code !== 'EEXIST') throw issue
-      }
+      await rm(folder, { recursive: true, force: true })
+      return result
+    })
+  }
 
-      const sheetId = randomUUID()
-      await this.prisma.$transaction(async (tx) => {
-        await tx.matchOfficialSheet.create({
-          data: {
-            id: sheetId,
-            organizationId: session.organizationId,
-            tournamentId: match.tournamentId,
+  async importFromCloudUrl(
+    authorization: string | undefined,
+    matchId: string,
+    body: ImportOfficialSheetFromUrlDto,
+    requestId: string,
+  ) {
+    const safeUrl = assertSafeCloudMediaUrl(body.tempFileUrl)
+    const { session, match, privilege } = await this.requireMatchUploadPermission(
+      authorization,
+      matchId,
+      true,
+    )
+    const cleanLabel = body.pageLabel?.trim().slice(0, 80) || null
+
+    let response: Response
+    try {
+      response = await fetch(safeUrl.toString(), {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      })
+    } catch {
+      throw badRequest('无法从云存储拉取四官表原图，请重试')
+    }
+    if (!response.ok) {
+      throw badRequest(`云存储返回异常状态（HTTP ${response.status}），请重试`)
+    }
+    const rawBuffer = await readStreamWithinLimit(response, MAX_OFFICIAL_SHEET_BYTES)
+    return this.persistRawSheetBuffer(session, match, privilege, rawBuffer, cleanLabel, requestId)
+  }
+
+  async uploadDirectBuffer(
+    authorization: string | undefined,
+    matchId: string,
+    rawBuffer: Buffer | undefined,
+    pageLabel: string | undefined,
+    requestId: string,
+  ) {
+    if (!rawBuffer || rawBuffer.length < 1 || rawBuffer.length > MAX_OFFICIAL_SHEET_BYTES) {
+      throw badRequest('单张四官表原图需在 1 B 至 25 MiB 之间')
+    }
+    const { session, match, privilege } = await this.requireMatchUploadPermission(
+      authorization,
+      matchId,
+      true,
+    )
+    const cleanLabel = pageLabel?.trim().slice(0, 80) || null
+    return this.persistRawSheetBuffer(session, match, privilege, rawBuffer, cleanLabel, requestId)
+  }
+
+  private async persistRawSheetBuffer(
+    session: AuthenticatedSession,
+    match: { id: string; tournamentId: string; organizationId: string },
+    privilege: { administrator: boolean; roles: Array<{ role: string; scopeType: string; scopeId: string }> },
+    rawBuffer: Buffer,
+    cleanLabel: string | null,
+    requestId: string,
+  ) {
+    let finalBuffer: Buffer = rawBuffer
+    let meta: sharp.Metadata
+    try {
+      meta = await sharp(rawBuffer, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
+    } catch {
+      throw badRequest('无法解析图片文件，请上传清晰的 JPG/PNG/WebP 原图')
+    }
+
+    const formatSpec = meta.format ? EXT_BY_FORMAT[meta.format] : undefined
+    if (!formatSpec || (meta.pages ?? 1) > 1) {
+      throw badRequest('四官表仅支持静态 JPG、PNG 或 WebP 原图')
+    }
+
+    let width = meta.width ?? 0
+    let height = meta.height ?? 0
+    if (width < 32 || height < 32) {
+      throw badRequest('图片分辨率过低，无法作为四官表原图存档')
+    }
+
+    // Preserve pixel dimensions & detail when EXIF orientation needs upright rotation.
+    if (meta.orientation && meta.orientation > 1) {
+      const rotated = sharp(rawBuffer, { limitInputPixels: 100_000_000 }).rotate()
+      if (formatSpec.ext === 'jpg') {
+        finalBuffer = await rotated.jpeg({ quality: 96, chromaSubsampling: '4:4:4' }).toBuffer()
+      } else if (formatSpec.ext === 'png') {
+        finalBuffer = await rotated.png({ compressionLevel: 6 }).toBuffer()
+      } else {
+        finalBuffer = await rotated.webp({ quality: 96 }).toBuffer()
+      }
+      const rotatedMeta = await sharp(finalBuffer, { limitInputPixels: 100_000_000 }).metadata()
+      width = rotatedMeta.width ?? width
+      height = rotatedMeta.height ?? height
+    }
+
+    const sha256 = createHash('sha256').update(finalBuffer).digest('hex')
+    const fileName = `${sha256}.${formatSpec.ext}`
+    const targetDir = resolve(
+      this.rootDirectory(),
+      assertUuidPath(session.organizationId, '组织标识'),
+      assertUuidPath(match.id, '比赛标识'),
+    )
+    await mkdir(targetDir, { recursive: true })
+    const targetFile = resolve(targetDir, fileName)
+    try {
+      await writeFile(targetFile, finalBuffer, { flag: 'wx' })
+    } catch (issue) {
+      if ((issue as NodeJS.ErrnoException).code !== 'EEXIST') throw issue
+    }
+
+    const sheetId = randomUUID()
+    await this.prisma.$transaction(async (tx) => {
+      await tx.matchOfficialSheet.create({
+        data: {
+          id: sheetId,
+          organizationId: session.organizationId,
+          tournamentId: match.tournamentId,
+          matchId: match.id,
+          uploadedByUserId: session.userId,
+          fileName,
+          mimeType: formatSpec.mimeType,
+          byteSize: finalBuffer.length,
+          width,
+          height,
+          sha256,
+          pageLabel: cleanLabel,
+          aiStatus: 'PENDING',
+        },
+      })
+      await tx.auditLog.create({
+        data: {
+          organizationId: session.organizationId,
+          actorType: privilege.administrator
+            ? AuditActorType.ADMIN
+            : AuditActorType.MATCH_REPORTER,
+          actorUserId: session.userId,
+          actorRoleSnapshot: privilege.roles,
+          action: 'MATCH_OFFICIAL_SHEET_UPLOADED',
+          targetType: 'MatchOfficialSheet',
+          targetId: sheetId,
+          afterSummary: {
             matchId: match.id,
-            uploadedByUserId: session.userId,
+            tournamentId: match.tournamentId,
             fileName,
             mimeType: formatSpec.mimeType,
             byteSize: finalBuffer.length,
             width,
             height,
-            sha256,
             pageLabel: cleanLabel,
-            aiStatus: 'PENDING',
           },
-        })
-        await tx.auditLog.create({
-          data: {
-            organizationId: session.organizationId,
-            actorType: privilege.administrator
-              ? AuditActorType.ADMIN
-              : AuditActorType.MATCH_REPORTER,
-            actorUserId: session.userId,
-            actorRoleSnapshot: privilege.roles,
-            action: 'MATCH_OFFICIAL_SHEET_UPLOADED',
-            targetType: 'MatchOfficialSheet',
-            targetId: sheetId,
-            afterSummary: {
-              matchId: match.id,
-              tournamentId: match.tournamentId,
-              fileName,
-              mimeType: formatSpec.mimeType,
-              byteSize: finalBuffer.length,
-              width,
-              height,
-              pageLabel: cleanLabel,
-            },
-            reason: '上传比赛四官表原图',
-            requestId,
-            source: 'OFFICIAL_SHEET_API',
-          },
-        })
+          reason: '上传比赛四官表原图',
+          requestId,
+          source: 'OFFICIAL_SHEET_API',
+        },
       })
-
-      await rm(folder, { recursive: true, force: true })
-      const items = await this.loadMatchItems(this.prisma, session.organizationId, match.id)
-      const created = items.find((item) => item.id === sheetId) ?? items[0]!
-      return { sheet: created, items }
     })
+
+    const items = await this.loadMatchItems(this.prisma, session.organizationId, match.id)
+    const created = items.find((item) => item.id === sheetId) ?? items[0]!
+    return { sheet: created, items }
   }
 
   async deleteSheet(

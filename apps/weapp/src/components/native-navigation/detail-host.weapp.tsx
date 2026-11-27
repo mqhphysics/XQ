@@ -40,7 +40,6 @@ import NativeTeamDetail from '../../pages/readonly-team-detail/screen.weapp'
 import NativePlayerDetail from '../../pages/player-detail/screen.weapp'
 import NativeMatchDetail from '../../pages/readonly-match-detail/screen.weapp'
 import NativePostDetail from '../../pages/post-detail/screen.weapp'
-import NativeTeamManage from '../../pages/team-manage/screen.weapp'
 import NativePersonDetail from '../../pages/person-detail/screen.weapp'
 import {
   NativeRefreshScope,
@@ -288,9 +287,7 @@ function NativeDetailScene({
     params = parsed?.params || {}
   const page = useMemo(
     () =>
-      path?.includes('/team-manage/') ? (
-        <NativeTeamManage teamId={params.teamId} tournamentId={params.tournamentId} />
-      ) : path?.includes('/readonly-team-detail/') ? (
+      path?.includes('/readonly-team-detail/') ? (
         <NativeTeamDetail teamId={params.teamId} tournamentId={params.tournamentId} />
       ) : path?.includes('/player-detail/') ? (
         <NativePlayerDetail playerId={params.playerId} tournamentId={params.tournamentId} />
@@ -315,9 +312,7 @@ function NativeDetailScene({
       style={`left:${index * 100}%;pointer-events:${active ? 'auto' : 'none'};`}
       onTouchEnd={(event) => event.stopPropagation()}
     >
-      <NativeRefreshScope
-        active={active && !dragging && !locked && !path?.includes('/team-manage/')}
-      >
+      <NativeRefreshScope active={active && !dragging && !locked}>
         <NativeRefreshScroll
           key={entry.id}
           className={`native-detail-viewport${locked ? ' is-scroll-locked' : ''}`}

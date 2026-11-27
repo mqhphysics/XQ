@@ -1,91 +1,78 @@
 import { Image, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { useEffect, useRef, useState } from 'react'
-import { resolveMediaUrl } from '../../features/product/product.repository'
 import type { TeamSummary } from '../../features/product/product.types'
 import { getTeamNavOrnamentColor } from './team-nav-palette.h5'
 import { useNativePreferences } from '../native-ui/preferences.weapp'
-import {
-  leafAnimationDuration,
-  leafAnimationMediaPath,
-  leafStillMediaPath,
-} from './team-leaf-frames.weapp'
 import { tintLeafGif } from './team-leaf-tint.weapp'
 import './team-tab-focus.weapp.scss'
 
 let sequence = 0
 const playbackRate = 1.25
+const leafAnimationDuration = 1530
+let cachedTemplates: { anim: Uint8Array; still: Uint8Array } | null = null
 
-type LeafTemplates = { anim: Uint8Array; still: Uint8Array }
-let memoryTemplates: LeafTemplates | null = null
-let pendingTemplates: Promise<LeafTemplates | null> | null = null
-
-function readCachedTemplate(fs: ReturnType<typeof Taro.getFileSystemManager>, path: string) {
-  try {
-    const raw = fs.readFileSync(path) as ArrayBuffer
-    if (raw && raw.byteLength > 100) return new Uint8Array(raw)
-  } catch {
-    /* Cache miss triggers background download. */
+function decodeAssetValue(raw: unknown): Uint8Array | null {
+  if (typeof raw === 'string' && raw.length > 0) {
+    return new Uint8Array(Taro.base64ToArrayBuffer(raw))
+  }
+  if (ArrayBuffer.isView(raw)) {
+    return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+  }
+  if (raw != null && typeof raw === 'object' && typeof (raw as ArrayBuffer).byteLength === 'number') {
+    return new Uint8Array(raw as ArrayBuffer)
   }
   return null
 }
 
-async function fetchTemplateBytes(
+function readPackageAssetBytesSync(
   fs: ReturnType<typeof Taro.getFileSystemManager>,
-  mediaPath: string,
-  cachePath: string,
-): Promise<Uint8Array | null> {
-  const existing = readCachedTemplate(fs, cachePath)
-  if (existing) return existing
-  const url = resolveMediaUrl(mediaPath)
-  if (!url) return null
-  const downloaded = await new Promise<{ tempFilePath?: string; statusCode?: number }>(
-    (resolve, reject) => {
-      Taro.downloadFile({ url, success: resolve, fail: reject })
-    },
-  )
-  if (downloaded.statusCode !== 200 || !downloaded.tempFilePath) return null
-  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
-    fs.readFile({
-      filePath: downloaded.tempFilePath!,
-      success: (res) => resolve(res.data as ArrayBuffer),
-      fail: reject,
-    })
-  })
-  if (!bytes || bytes.byteLength < 100) return null
-  try {
-    fs.writeFileSync(cachePath, bytes)
-  } catch {
-    /* Non-fatal if cache write fails under low disk quota. */
-  }
-  return new Uint8Array(bytes)
-}
-
-async function loadLeafTemplates(): Promise<LeafTemplates | null> {
-  if (memoryTemplates) return memoryTemplates
-  if (pendingTemplates) return pendingTemplates
-  pendingTemplates = (async () => {
+  relPath: string,
+): Uint8Array | null {
+  for (const candidate of [relPath, `/${relPath}`]) {
     try {
-      const fs = Taro.getFileSystemManager()
-      const base = `${Taro.env.USER_DATA_PATH}/xiaoqiu-leaf-tpl-v1`
-      const [anim, still] = await Promise.all([
-        fetchTemplateBytes(fs, leafAnimationMediaPath, `${base}-anim.gif`),
-        fetchTemplateBytes(fs, leafStillMediaPath, `${base}-still.gif`),
-      ])
-      if (anim && still) {
-        memoryTemplates = { anim, still }
-        return memoryTemplates
-      }
+      const b64 = fs.readFileSync(candidate, 'base64')
+      const decoded = decodeAssetValue(b64)
+      if (decoded?.length) return decoded
     } catch {
-      /* Network unavailable on first cold load skips ornament gracefully. */
+      /* Try raw sync read or next path format supported by current runtime. */
     }
-    return null
-  })().finally(() => {
-    pendingTemplates = null
-  })
-  return pendingTemplates
+    try {
+      const raw = fs.readFileSync(candidate)
+      const decoded = decodeAssetValue(raw)
+      if (decoded?.length) return decoded
+    } catch {
+      /* Try next candidate path. */
+    }
+  }
+  return null
 }
 
+function readPackageAssetBytesAsync(
+  fs: ReturnType<typeof Taro.getFileSystemManager>,
+  relPath: string,
+): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const candidates = [relPath, `/${relPath}`]
+    const tryNext = (idx: number, lastErr?: unknown) => {
+      if (idx >= candidates.length) {
+        reject(lastErr instanceof Error ? lastErr : new Error(`Missing packaged asset: ${relPath}`))
+        return
+      }
+      fs.readFile({
+        filePath: candidates[idx]!,
+        encoding: 'base64',
+        success: (res) => {
+          const decoded = decodeAssetValue(res.data)
+          if (decoded?.length) resolve(decoded)
+          else tryNext(idx + 1, new Error(`Empty packaged asset: ${candidates[idx]}`))
+        },
+        fail: (err) => tryNext(idx + 1, err),
+      })
+    }
+    tryNext(0)
+  })
+}
 export function NativeTeamTabFocus({ team }: { team?: TeamSummary | null }) {
   const [overlay, setOverlay] = useState(false)
   const [files, setFiles] = useState<{ animation: string; still: string } | null>(null)
@@ -107,30 +94,51 @@ export function NativeTeamTabFocus({ team }: { team?: TeamSummary | null }) {
       setFiles(null)
       return
     }
-    let alive = true
+    let cancelled = false
     const fs = Taro.getFileSystemManager()
     const base = `${Taro.env.USER_DATA_PATH}/xiaoqiu-team-leaf-${Date.now()}-${++sequence}`
     const paths = { animation: `${base}.gif`, still: `${base}-still.gif` }
-    void loadLeafTemplates().then((templates) => {
-      if (!alive || !templates) return
-      try {
-        fs.writeFileSync(
-          paths.animation,
-          tintLeafGif(templates.anim, color, playbackRate).buffer as ArrayBuffer,
-        )
-        fs.writeFileSync(
-          paths.still,
-          tintLeafGif(templates.still, color, playbackRate).buffer as ArrayBuffer,
-        )
-        setHeld(reduceMotion)
-        setFiles(paths)
-      } catch (issue) {
-        console.warn('Team ornament image unavailable', issue)
-        setFiles(null)
+    const applyTemplates = (templates: { anim: Uint8Array; still: Uint8Array }) => {
+      if (cancelled) return
+      const write = (path: string, template: Uint8Array) =>
+        fs.writeFileSync(path, tintLeafGif(template, color, playbackRate).buffer as ArrayBuffer)
+      write(paths.animation, templates.anim)
+      write(paths.still, templates.still)
+      setHeld(reduceMotion)
+      setFiles(paths)
+    }
+    try {
+      if (!cachedTemplates) {
+        const animSync = readPackageAssetBytesSync(fs, 'assets/team-leaf/team-leaf-anim-v1.gif')
+        const stillSync = readPackageAssetBytesSync(fs, 'assets/team-leaf/team-leaf-still-v1.gif')
+        if (animSync && stillSync) {
+          cachedTemplates = { anim: animSync, still: stillSync }
+        }
       }
-    })
+      if (cachedTemplates) {
+        applyTemplates(cachedTemplates)
+      } else {
+        void Promise.all([
+          readPackageAssetBytesAsync(fs, 'assets/team-leaf/team-leaf-anim-v1.gif'),
+          readPackageAssetBytesAsync(fs, 'assets/team-leaf/team-leaf-still-v1.gif'),
+        ])
+          .then(([anim, still]) => {
+            cachedTemplates = { anim, still }
+            applyTemplates(cachedTemplates)
+          })
+          .catch((issue) => {
+            if (!cancelled) {
+              console.warn('Team ornament image unavailable', issue)
+              setFiles(null)
+            }
+          })
+      }
+    } catch (issue) {
+      console.warn('Team ornament image unavailable', issue)
+      setFiles(null)
+    }
     return () => {
-      alive = false
+      cancelled = true
       if (timer.current) clearTimeout(timer.current)
       timer.current = null
       for (const path of [paths.animation, paths.still]) {

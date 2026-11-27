@@ -2683,6 +2683,72 @@
         ]
       }
     },
+    "/api/public/schedule": {
+      "get": {
+        "operationId": "ExperienceController_schedule",
+        "parameters": [
+          {
+            "name": "x-organization-id",
+            "in": "header",
+            "description": "组织 UUID；可使用会话或部署默认组织",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tournamentId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "一次返回正式赛事列表及精简赛程，供赛程页与焦点赛事轻量拉取",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "required": [
+                    "tournaments",
+                    "schedule",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "tournaments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "schedule": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "轻量读取全部或指定正式赛事赛程",
+        "tags": [
+          "experience"
+        ]
+      }
+    },
     "/api/public/tournaments/{tournamentId}/competition-data": {
       "get": {
         "operationId": "ExperienceController_competitionData",
@@ -5704,6 +5770,98 @@
           }
         ],
         "summary": "校验合并分片并按原图尺寸保真保存四官表",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/from-url": {
+      "post": {
+        "operationId": "MatchOfficialSheetsController_importFromUrl",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportOfficialSheetFromUrlDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetCompleteResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "从微信云存储临时链接高速拉取并保存四官表原图",
+        "tags": [
+          "official-sheets"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/official-sheets/direct": {
+      "post": {
+        "operationId": "MatchOfficialSheetsController_directUpload",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteOfficialSheetUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialSheetCompleteResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "单次二进制表单直传四官表原图",
         "tags": [
           "official-sheets"
         ]
@@ -9864,7 +10022,7 @@
   "info": {
     "title": "晓球 API",
     "description": "",
-    "version": "0.9.10",
+    "version": "0.9.12",
     "contact": {}
   },
   "tags": [],
@@ -14610,7 +14768,7 @@
           "dataBase64": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 80000
+            "maxLength": 90000
           }
         },
         "required": [
@@ -14662,6 +14820,23 @@
         "required": [
           "sheet",
           "items"
+        ]
+      },
+      "ImportOfficialSheetFromUrlDto": {
+        "type": "object",
+        "properties": {
+          "tempFileUrl": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "微信云存储临时 HTTPS 下载地址"
+          },
+          "pageLabel": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "tempFileUrl"
         ]
       },
       "StartOfficialSheetRecognitionDto": {

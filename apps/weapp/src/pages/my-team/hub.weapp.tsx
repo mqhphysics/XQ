@@ -8,7 +8,11 @@ import { TeamCrest } from '../../components/product-ui'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeInlineContentContext } from '../../components/native-navigation/panel-context.weapp'
 import { useNativeTournamentId } from '../../features/native-navigation/index.weapp'
-import { productRepository } from '../../features/product/product.repository'
+import {
+  peekNativeProduct,
+  productRepository,
+  subscribeProductUpdates,
+} from '../../features/product/product.repository'
 import { readSession } from '../../features/product/session'
 import type {
   HomeResponse,
@@ -25,23 +29,72 @@ import {
   hubToken,
   type HubOrderKey,
 } from '../../components/team-hub/hub-order.logic'
-import { loadNativeHubOrder, saveNativeHubOrder } from '../../components/team-hub/hub-order.weapp'
+import {
+  loadNativeHubOrder,
+  readLocalNativeHubOrder,
+  saveNativeHubOrder,
+} from '../../components/team-hub/hub-order.weapp'
 import './hub.weapp.scss'
 
 type FollowedRow = { kind: 'team'; item: TeamSummary } | { kind: 'player'; item: PlayerFollowItem }
+type HubSelection = { kind: 'team' | 'player'; id: string } | null
+
+function resolveHubSelection(
+  previous: HubSelection,
+  nextPrefs: TeamPreferencesResponse | null,
+  nextPlayers: readonly PlayerFollowItem[],
+): HubSelection {
+  const teams = [nextPrefs?.primaryTeam, ...(nextPrefs?.followedTeams || [])].filter(
+    (t): t is TeamSummary => !!t,
+  )
+  if (
+    previous &&
+    (previous.kind === 'team'
+      ? teams.some((t) => t.id === previous.id)
+      : nextPlayers.some((p) => p.id === previous.id))
+  ) {
+    return previous
+  }
+  return teams[0]
+    ? { kind: 'team', id: teams[0].id }
+    : nextPlayers[0]
+      ? { kind: 'player', id: nextPlayers[0].id }
+      : null
+}
 
 export default function NativeTeamHub() {
   const tournamentId = useNativeTournamentId()
-  const [home, setHome] = useState<HomeResponse | null>(null),
-    [prefs, setPrefs] = useState<TeamPreferencesResponse | null>(null),
-    [players, setPlayers] = useState<PlayerFollowItem[]>([]),
-    [order, setOrder] = useState<HubOrderKey[]>([])
-  const [selected, setSelected] = useState<{ kind: 'team' | 'player'; id: string } | null>(null),
+  const hasSession = Boolean(readSession())
+  const prefsPath = `/me/team-preferences${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`
+  const homePath = `/public/home${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`
+  const initialPrefs = hasSession ? peekNativeProduct<TeamPreferencesResponse>(prefsPath) || null : null
+  const initialPlayers = hasSession
+    ? peekNativeProduct<{ items: PlayerFollowItem[] }>('/me/player-follows')?.items || []
+    : []
+  const [home, setHome] = useState<HomeResponse | null>(
+      () => peekNativeProduct<HomeResponse>(homePath) || null,
+    ),
+    [homeLoading, setHomeLoading] = useState(false),
+    [homeError, setHomeError] = useState(''),
+    [prefs, setPrefs] = useState<TeamPreferencesResponse | null>(() => initialPrefs),
+    [players, setPlayers] = useState<PlayerFollowItem[]>(() => initialPlayers),
+    [order, setOrder] = useState<HubOrderKey[]>(() =>
+      hasSession ? readLocalNativeHubOrder() : [],
+    )
+  const [selected, setSelected] = useState<HubSelection>(() =>
+      resolveHubSelection(null, initialPrefs, initialPlayers),
+    ),
     [error, setError] = useState(''),
-    [loading, setLoading] = useState(true),
+    [loading, setLoading] = useState(
+      () => hasSession && !initialPrefs && !initialPlayers.length,
+    ),
     [manage, setManage] = useState(false)
   const request = useRef(0)
   const clearingPrimary = useRef(false)
+  const prefsRef = useRef(prefs)
+  prefsRef.current = prefs
+  const playersRef = useRef(players)
+  playersRef.current = players
   useEffect(() => {
     const open = (requestedOwner?: string) => {
       const user = readSession()?.user,
@@ -68,36 +121,19 @@ export default function NativeTeamHub() {
     const ticket = ++request.current
     setError('')
     try {
-      const [nextHome, nextPrefs, nextPlayers] = await Promise.all([
-        productRepository.getHome(tournamentId || undefined),
-        readSession()
+      const signedIn = Boolean(readSession())
+      const [nextPrefs, nextPlayers, nextOrder] = await Promise.all([
+        signedIn
           ? productRepository.getTeamPreferences(tournamentId || undefined)
           : Promise.resolve(null),
-        readSession() ? productRepository.getPlayerFollows() : Promise.resolve({ items: [] }),
+        signedIn ? productRepository.getPlayerFollows() : Promise.resolve({ items: [] }),
+        loadNativeHubOrder(),
       ])
-      const nextOrder = await loadNativeHubOrder()
       if (ticket !== request.current) return
-      setHome(nextHome)
       setPrefs(nextPrefs)
       setPlayers(nextPlayers.items)
       setOrder(nextOrder)
-      setSelected((previous) => {
-        const teams = [nextPrefs?.primaryTeam, ...(nextPrefs?.followedTeams || [])].filter(
-          (t): t is TeamSummary => !!t,
-        )
-        if (
-          previous &&
-          (previous.kind === 'team'
-            ? teams.some((t) => t.id === previous.id)
-            : nextPlayers.items.some((p) => p.id === previous.id))
-        )
-          return previous
-        return teams[0]
-          ? { kind: 'team', id: teams[0].id }
-          : nextPlayers.items[0]
-            ? { kind: 'player', id: nextPlayers.items[0].id }
-            : null
-      })
+      setSelected((previous) => resolveHubSelection(previous, nextPrefs, nextPlayers.items))
     } catch (issue) {
       if (ticket === request.current)
         setError(issue instanceof Error ? issue.message : '关注内容读取失败')
@@ -111,12 +147,52 @@ export default function NativeTeamHub() {
     const refresh = () => {
       void load()
     }
+    const unsubPrefs = subscribeProductUpdates(
+      (path) => path.startsWith('/me/team-preferences'),
+      () => {
+        const nextPrefs = peekNativeProduct<TeamPreferencesResponse>(prefsPath)
+        if (!nextPrefs) return
+        setPrefs(nextPrefs)
+        updatePrimaryTeamCache(nextPrefs.primaryTeam)
+        setSelected((previous) => resolveHubSelection(previous, nextPrefs, playersRef.current))
+        setLoading(false)
+      },
+    )
+    const unsubPlayers = subscribeProductUpdates(
+      (path) => path.startsWith('/me/player-follows'),
+      () => {
+        const nextPlayers = peekNativeProduct<{ items: PlayerFollowItem[] }>('/me/player-follows')
+        if (!nextPlayers) return
+        setPlayers(nextPlayers.items)
+        setSelected((previous) => resolveHubSelection(previous, prefsRef.current, nextPlayers.items))
+        setLoading(false)
+      },
+    )
     Taro.eventCenter.on('xiaoqiu:native-team-preferences', refresh)
     return () => {
       request.current++
+      unsubPrefs()
+      unsubPlayers()
       Taro.eventCenter.off('xiaoqiu:native-team-preferences', refresh)
     }
-  }, [load])
+  }, [load, prefsPath])
+  const loadManageHome = useCallback(async () => {
+    setHomeLoading(true)
+    setHomeError('')
+    try {
+      const next = await productRepository.getHome(tournamentId || undefined)
+      setHome(next)
+    } catch (issue) {
+      setHomeError(issue instanceof Error ? issue.message : '球队列表读取失败')
+    } finally {
+      setHomeLoading(false)
+    }
+  }, [tournamentId])
+  useEffect(() => {
+    if (manage && !home && !homeLoading) {
+      void loadManageHome()
+    }
+  }, [manage, home, homeLoading, loadManageHome])
   const primaryTeam = prefs?.primaryTeam ?? null
   /* 主队 stays pinned first; the rest follows the saved hub order (shared with H5). */
   const followed = applyHubOrder(
@@ -276,6 +352,7 @@ export default function NativeTeamHub() {
                   key={`team:${selected.id}`}
                   teamId={selected.id}
                   tournamentId={tournamentId}
+                  initialPrefs={prefs}
                   compact
                 />
               ) : selected?.kind === 'player' ? (
@@ -299,9 +376,13 @@ export default function NativeTeamHub() {
             </NativeInlineContentContext.Provider>
           </>
         )}
-        {manage && home && (
+        {manage && (
           <FollowManager
             home={home}
+            homeLoading={homeLoading}
+            homeError={homeError}
+            onRetryHome={() => void loadManageHome()}
+            tournamentId={home?.tournament.id || tournamentId}
             prefs={prefs}
             players={players}
             followed={followed}
@@ -318,6 +399,10 @@ export default function NativeTeamHub() {
 }
 function FollowManager({
   home,
+  homeLoading,
+  homeError,
+  onRetryHome,
+  tournamentId,
   prefs,
   players,
   followed,
@@ -327,7 +412,11 @@ function FollowManager({
   onPrefs,
   onPlayers,
 }: {
-  home: HomeResponse
+  home: HomeResponse | null
+  homeLoading: boolean
+  homeError: string
+  onRetryHome: () => void
+  tournamentId: string
   prefs: TeamPreferencesResponse | null
   players: PlayerFollowItem[]
   followed: FollowedRow[]
@@ -364,7 +453,7 @@ function FollowManager({
   }
   const teamAction = (team: TeamSummary, primary = false) =>
     void run(async () => {
-      const before = await productRepository.getTeamPreferences(home.tournament.id),
+      const before = await productRepository.getTeamPreferences(tournamentId || undefined),
         ids = before.followedTeams.map((t) => t.id),
         isFollowed = ids.includes(team.id),
         nextPrimary = primary ? team.id : before.primaryTeam?.id || null
@@ -399,7 +488,7 @@ function FollowManager({
     setBusy(true)
     setError('')
     try {
-      const value = await productRepository.search(query.trim(), 'PLAYER', home.tournament.id)
+      const value = await productRepository.search(query.trim(), 'PLAYER', tournamentId || undefined)
       if (ticket === searchTicket.current) setResults(value.players)
     } catch (issue) {
       if (ticket === searchTicket.current)
@@ -409,7 +498,7 @@ function FollowManager({
     }
   }
   const teamRows = discover
-    ? home.teams.filter((t) => !query.trim() || t.name.includes(query.trim()))
+    ? (home?.teams || []).filter((t) => !query.trim() || t.name.includes(query.trim()))
     : []
   const playerRows = discover ? results : []
   const primaryTeam = prefs?.primaryTeam ?? null
@@ -528,7 +617,7 @@ function FollowManager({
                 ) : (
                   <NativePlayerFace
                     playerId={row.item.id}
-                    tournamentId={home.tournament.id}
+                    tournamentId={tournamentId}
                     avatarUrl={row.item.avatarUrl}
                     name={row.item.displayName}
                     loadPortrait
@@ -557,6 +646,10 @@ function FollowManager({
             ))}
           </View>
         </>
+      )}
+      {discover && !home && homeLoading && <DataState kind="loading" title="正在读取球队列表" />}
+      {discover && !home && !homeLoading && homeError && (
+        <DataState kind="error" title="球队列表读取失败" description={homeError} onRetry={onRetryHome} />
       )}
       {teamRows.map((team) => {
         const primary = prefs?.primaryTeam?.id === team.id,
@@ -588,7 +681,7 @@ function FollowManager({
         <View className="native-hub-manage-row" key={player.id}>
           <NativePlayerFace
             playerId={player.id}
-            tournamentId={home.tournament.id}
+            tournamentId={tournamentId}
             avatarUrl={player.avatarUrl}
             name={player.displayName}
             loadPortrait

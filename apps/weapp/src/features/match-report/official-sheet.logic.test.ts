@@ -9,7 +9,7 @@ import {
 } from './official-sheet.logic.ts'
 
 test('officialSheetChunkPlan computes exact non-overlapping chunk byte ranges', () => {
-  assert.equal(OFFICIAL_SHEET_CHUNK_BYTES, 49_152)
+  assert.equal(OFFICIAL_SHEET_CHUNK_BYTES, 65_536)
   const plan = officialSheetChunkPlan(OFFICIAL_SHEET_CHUNK_BYTES * 2 + 123)
   assert.equal(plan.chunkBytes, OFFICIAL_SHEET_CHUNK_BYTES)
   assert.equal(plan.totalChunks, 3)

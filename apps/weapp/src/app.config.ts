@@ -14,14 +14,10 @@ export default defineAppConfig({
     'pages/readonly-teams/index',
     'pages/readonly-match-detail/index',
     'pages/readonly-team-detail/index',
-    'pages/team-manage/index',
     'pages/person-detail/index',
-    'pages/messages/index',
-    'pages/compose/index',
-    'pages/favorites/index',
   ],
   subPackages: [
-    { root: 'recording', pages: ['technical/index', 'guide/index'] },
+    { root: 'recording', pages: ['technical/index', 'guide/index', 'team-manage/index'] },
     { root: 'social', pages: ['messages/index', 'compose/index', 'favorites/index'] },
   ],
   window: {

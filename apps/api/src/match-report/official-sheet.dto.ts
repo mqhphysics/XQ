@@ -7,6 +7,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUrl,
   IsUUID,
   Length,
   Max,
@@ -14,7 +15,7 @@ import {
   Min,
 } from 'class-validator'
 
-export const OFFICIAL_SHEET_CHUNK_BYTES = 49_152
+export const OFFICIAL_SHEET_CHUNK_BYTES = 65_536
 export const MAX_OFFICIAL_SHEET_BYTES = 26_214_400
 export const OFFICIAL_SHEET_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 export type OfficialSheetMimeType = (typeof OFFICIAL_SHEET_MIME_TYPES)[number]
@@ -36,13 +37,26 @@ export class BeginOfficialSheetUploadDto {
 }
 
 export class OfficialSheetChunkDto {
-  @ApiProperty({ type: String, minLength: 1, maxLength: 80_000 })
+  @ApiProperty({ type: String, minLength: 1, maxLength: 90_000 })
   @IsString()
-  @Length(1, 80_000)
+  @Length(1, 90_000)
   dataBase64!: string
 }
 
 export class CompleteOfficialSheetUploadDto {
+  @ApiPropertyOptional({ type: String, maxLength: 80 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  pageLabel?: string
+}
+
+export class ImportOfficialSheetFromUrlDto {
+  @ApiProperty({ type: String, maxLength: 2048, description: '微信云存储临时 HTTPS 下载地址' })
+  @IsUrl({ protocols: ['https'], require_protocol: true })
+  @MaxLength(2048)
+  tempFileUrl!: string
+
   @ApiPropertyOptional({ type: String, maxLength: 80 })
   @IsOptional()
   @IsString()

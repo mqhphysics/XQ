@@ -17,7 +17,10 @@ import {
   NativeStats,
 } from '../../components/native-navigation/profile-parts.weapp'
 import { useNativeRouteState } from '../../features/native-navigation/index.weapp'
-import { peekNativeProduct } from '../../features/product/product.repository'
+import {
+  peekNativeProduct,
+  subscribeProductUpdates,
+} from '../../features/product/product.repository'
 import { formatPlayerAppearance } from '../../features/product/entity-tournaments.logic'
 import { loadNativePlayerDetail } from '../../features/product/entity-tournaments.weapp'
 import { footLabel, positionLabel } from '../../features/product/product.format'
@@ -44,11 +47,10 @@ export default function NativePlayerScreen({
   const params = getCurrentInstance().router?.params,
     playerId = suppliedPlayer || params?.playerId || '',
     tournamentId = suppliedTournament || params?.tournamentId || ''
+  const playerPath = `/public/players/${encodeURIComponent(playerId)}${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`
   const [player, setPlayer] = useNativeRouteState<PlayerDetailResponse | null>(
       'player-data',
-      peekNativeProduct<PlayerDetailResponse>(
-        `/public/players/${encodeURIComponent(playerId)}${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`,
-      ) || null,
+      peekNativeProduct<PlayerDetailResponse>(playerPath) || null,
     ),
     [tab, setTab] = useNativeRouteState('player-tab-v2', 0)
   const [error, setError] = useState(''),
@@ -89,10 +91,21 @@ export default function NativePlayerScreen({
   useNativeRefreshTask(load, true)
   useEffect(() => {
     void load()
+    const unsubscribe = subscribeProductUpdates(
+      (path) => path === playerPath,
+      () => {
+        const fresh = peekNativeProduct<PlayerDetailResponse>(playerPath)
+        if (fresh) {
+          setPlayer(fresh)
+          Taro.nextTick(measureNativeContent)
+        }
+      },
+    )
     return () => {
       loadSequence.current++
+      unsubscribe()
     }
-  }, [load])
+  }, [load, playerPath, setPlayer])
   return (
     <PublicShell
       active="data"
@@ -167,6 +180,7 @@ export default function NativePlayerScreen({
                 entityKey={`player:${playerId}`}
                 matches={player.recentMatches}
                 active={tab === 1}
+                compact={compact}
                 emptyText="暂无赛程"
                 perspectiveTeamIds={player.team ? [player.team.id] : []}
                 renderMeta={(match) => ({

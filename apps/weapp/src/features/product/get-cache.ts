@@ -13,6 +13,8 @@ export interface GetCache {
   fresh(key: string, freshMs: number, now?: number): boolean
   /** Keep every entry for instant rendering but force the next awaited read to revalidate. */
   markStale(): void
+  /** Mark only entries whose key matches `predicate` stale so unrelated pages stay warm. */
+  markStaleMatching(predicate: (key: string) => boolean): void
   /** Called with the key whenever an entry is written. */
   subscribe(listener: (key: string) => void): () => void
   entries(): Array<[string, CachedGet<unknown>]>
@@ -42,6 +44,11 @@ export function createGetCache(): GetCache {
     },
     markStale() {
       for (const hit of entries.values()) hit.dirty = true
+    },
+    markStaleMatching(predicate) {
+      for (const [key, hit] of entries.entries()) {
+        if (predicate(key)) hit.dirty = true
+      }
     },
     subscribe(listener) {
       listeners.add(listener)

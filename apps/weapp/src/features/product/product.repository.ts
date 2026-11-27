@@ -39,6 +39,7 @@ import type {
   MatchExperienceResponse,
   PlayerDetailResponse,
   PublicPersonResponse,
+  PublicScheduleResponse,
   BadgePreferenceResponse,
   PlayerFollowsResponse,
   PostComment,
@@ -92,6 +93,11 @@ export const productRepository = {
   getCompetitionData: (tournamentId: string) =>
     request<CompetitionDataResponse>(
       `/public/tournaments/${encodeURIComponent(tournamentId)}/competition-data`,
+    ),
+
+  getPublicSchedule: (tournamentId?: string) =>
+    request<PublicScheduleResponse>(
+      `/public/schedule${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`,
     ),
 
   getTeamDashboard: (teamId: string, tournamentId?: string) =>
@@ -545,9 +551,9 @@ export function subscribeProductUpdates(
   test: (path: string) => boolean,
   listener: () => void,
 ): () => void {
-  if (Taro.getEnv() !== Taro.ENV_TYPE.WEB) return () => undefined
   return productGetCache.subscribe((key) => {
-    if (test(key.slice(key.indexOf(' ') + 1))) listener()
+    const space = key.indexOf(' ')
+    if (space >= 0 && test(key.slice(space + 1))) listener()
   })
 }
 
@@ -630,8 +636,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     rememberFromBody(path, cached.data)
     return cached.data
   }
-  if (h5 && cached && !options.refresh && !cached.dirty && Date.now() - cached.at <= STALE_GET_MS) {
-    void revalidateGet<T>(path, key, session, options).catch(() => undefined)
+  if (cached && !options.refresh && !cached.dirty && Date.now() - cached.at <= STALE_GET_MS) {
+    rememberFromBody(path, cached.data)
+    const generation = h5 ? undefined : nativeReadGeneration
+    void revalidateGet<T>(path, key, session, options, h5, generation).catch(() => undefined)
     return cached.data
   }
   if (key) {
@@ -726,12 +734,65 @@ async function fetchProduct<T>(
     !/^\/matches\/[^/]+\/technical-statistics$/.test(path) &&
     !/^\/matches\/[^/]+\/official-sheets\/uploads\//.test(path)
   ) {
-    // Read telemetry does not mutate visible data or invalidate every cached page.
-    // Keep cached pages renderable (no blank tab after an action); awaited reads refetch.
-    productGetCache.markStale()
-    if (!h5) nativeReadGeneration++
+    invalidateMutationScope(path, h5)
   }
   return response.data
+}
+
+function invalidateMutationScope(path: string, h5: boolean): void {
+  if (!h5) nativeReadGeneration++
+  if (/^\/(?:auth\/(?:login|register|logout|password)|me\/email|account)/.test(path)) {
+    productGetCache.markStale()
+    return
+  }
+  const matchOp = /^\/matches\/([^/]+)(?:\/|$)/.exec(path)
+  if (matchOp) {
+    const id = encodeURIComponent(matchOp[1]!)
+    productGetCache.markStaleMatching((key) =>
+      [
+        `/public/matches/${matchOp[1]!}`,
+        `/public/matches/${id}`,
+        '/public/schedule',
+        '/public/home',
+        '/public/focus-matches',
+        '/public/teams/',
+        '/public/players/',
+        '/competition-data',
+      ].some((prefix) => key.includes(prefix)),
+    )
+    return
+  }
+  if (/^\/community\/posts/.test(path)) {
+    productGetCache.markStaleMatching((key) =>
+      ['/public/home', '/public/posts', '/community'].some((prefix) => key.includes(prefix)),
+    )
+    return
+  }
+  if (/^\/me\/(?:team-preferences|player-follows|hub-strip-order)/.test(path)) {
+    productGetCache.markStaleMatching((key) =>
+      ['/me/team-preferences', '/me/player-follows', '/me/hub-strip-order', '/public/teams/'].some(
+        (prefix) => key.includes(prefix),
+      ),
+    )
+    return
+  }
+  if (/^\/(?:me\/avatar|me\/profile|auth\/me|me\/player)/.test(path)) {
+    productGetCache.markStaleMatching((key) =>
+      ['/auth/me', '/public/people/', '/public/players/', '/public/home', '/public/posts'].some(
+        (prefix) => key.includes(prefix),
+      ),
+    )
+    return
+  }
+  if (/^\/(?:captain|teams)\//.test(path)) {
+    productGetCache.markStaleMatching((key) =>
+      ['/captain/teams/', '/public/teams/', '/public/players/', '/me/team-preferences'].some(
+        (prefix) => key.includes(prefix),
+      ),
+    )
+    return
+  }
+  productGetCache.markStale()
 }
 
 function retryAfter(value: unknown): number | undefined {
@@ -747,6 +808,8 @@ async function revalidateGet<T>(
   key: string,
   session: AuthSession | null | undefined,
   options: RequestOptions,
+  h5: boolean,
+  nativeGeneration?: number,
 ) {
   if (inFlight.has(key)) return
   const cached = productGetCache.read<T>(key)
@@ -757,6 +820,17 @@ async function revalidateGet<T>(
       header: requestHeaders(session, options, cached?.etag),
       timeout: 8000,
     })
+    if (!h5) {
+      const currentNativeSession = readSession()
+      if (
+        nativeGeneration !== nativeReadGeneration ||
+        session?.accessToken !== currentNativeSession?.accessToken ||
+        session?.user.organizationId !== currentNativeSession?.user.organizationId ||
+        session?.user.id !== currentNativeSession?.user.id
+      ) {
+        return cached?.data
+      }
+    }
     if (response.statusCode === 304 && cached) {
       productGetCache.put(key, cached.data, cached.etag)
       return cached.data
@@ -779,7 +853,7 @@ async function revalidateGet<T>(
   }
 }
 
-function getApiBaseUrl(): string {
+export function getApiBaseUrl(): string {
   const configured = process.env.TARO_APP_API_BASE_URL?.trim()
   if (!configured) {
     throw new ProductApiError('尚未配置 API 地址。请使用 TARO_APP_API_BASE_URL 启动客户端。', 0)

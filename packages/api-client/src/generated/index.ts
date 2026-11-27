@@ -114,6 +114,7 @@ export type { IdentityRecordDto } from './models/IdentityRecordDto';
 export type { IdentityReviewDto } from './models/IdentityReviewDto';
 export type { ImageTransferDto } from './models/ImageTransferDto';
 export type { ImageTransferPartDto } from './models/ImageTransferPartDto';
+export type { ImportOfficialSheetFromUrlDto } from './models/ImportOfficialSheetFromUrlDto';
 export type { LineupPayloadDto } from './models/LineupPayloadDto';
 export type { LineupPlanCommandDto } from './models/LineupPlanCommandDto';
 export type { LineupSlotDto } from './models/LineupSlotDto';

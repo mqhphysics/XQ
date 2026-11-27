@@ -10,7 +10,7 @@ import type { PrismaService } from '../database/prisma.service'
 import { MatchReportService } from './match-report.service'
 import { OfficialSheetAiService } from './official-sheet-ai.service'
 import { OFFICIAL_SHEET_CHUNK_BYTES } from './official-sheet.dto'
-import { OfficialSheetService } from './official-sheet.service'
+import { OfficialSheetService, assertSafeCloudMediaUrl } from './official-sheet.service'
 
 const ORG_ID = '00000000-0000-4000-8000-000000000001'
 const TOURNAMENT_ID = '00000000-0000-4000-8000-000000000002'
@@ -123,7 +123,7 @@ test('OfficialSheetService reassembles chunked original PNG without downscaling 
       totalBytes: pngBuffer.length,
       mimeType: 'image/png',
     })
-    assert.equal(init.chunkBytes, 49_152)
+    assert.equal(init.chunkBytes, 65_536)
     assert.equal(init.chunkBytes, OFFICIAL_SHEET_CHUNK_BYTES)
     assert.equal(init.totalChunks, Math.ceil(pngBuffer.length / OFFICIAL_SHEET_CHUNK_BYTES))
 
@@ -145,12 +145,37 @@ test('OfficialSheetService reassembles chunked original PNG without downscaling 
     assert.equal(readBack.mimeType, 'image/png')
     assert.ok(readBack.body.equals(pngBuffer))
 
+    const directDone = await service.uploadDirectBuffer(
+      'Bearer x',
+      MATCH_ID,
+      pngBuffer,
+      '反面记录表',
+      'req-direct',
+    )
+    assert.equal(directDone.sheet.pageLabel, '反面记录表')
+    assert.equal(directDone.items.length, 2)
+
     const afterDelete = await service.deleteSheet('Bearer x', MATCH_ID, done.sheet.id, 'req-2')
-    assert.equal(afterDelete.items.length, 0)
+    assert.equal(afterDelete.items.length, 1)
   } finally {
     delete process.env.OFFICIAL_SHEET_DIRECTORY
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('assertSafeCloudMediaUrl enforces HTTPS and Tencent Cloud host allowlist', () => {
+  assert.equal(
+    assertSafeCloudMediaUrl('https://bucket-123.tcb.qcloud.la/official-sheets/a.jpg').hostname,
+    'bucket-123.tcb.qcloud.la',
+  )
+  assert.equal(
+    assertSafeCloudMediaUrl('https://cos.ap-shanghai.myqcloud.com/a.png').hostname,
+    'cos.ap-shanghai.myqcloud.com',
+  )
+  assert.throws(() => assertSafeCloudMediaUrl('http://bucket.tcb.qcloud.la/a.jpg'))
+  assert.throws(() => assertSafeCloudMediaUrl('https://169.254.169.254/latest/meta-data/'))
+  assert.throws(() => assertSafeCloudMediaUrl('https://bucket.tcb.qcloud.la:8443/a.jpg'))
+  assert.throws(() => assertSafeCloudMediaUrl('https://tcb.qcloud.la.evil.com/a.jpg'))
 })
 
 test('MatchReportService allows upgrading a locked 0-entry roster snapshot but blocks replacing a non-empty snapshot for non-admins', async () => {

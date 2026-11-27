@@ -665,3 +665,18 @@ export interface MatchCheckin {
   checkedIn: boolean
   checkedInAt: string | null
 }
+
+export interface PublicScheduleTournament {
+  id: string
+  name: string
+  cupName: string
+  gender: string
+  seasonName: string
+  status: string
+}
+
+export interface PublicScheduleResponse {
+  tournaments: PublicScheduleTournament[]
+  schedule: MatchSummary[]
+  updatedAt: string
+}

@@ -9,7 +9,7 @@ const websiteUrl = 'https://xiaoqiu-beta.pages.dev/'
 
 export function NativeWebsiteLink({ showVersion = false }: { showVersion?: boolean }) {
   const [openChangelog, setOpenChangelog] = useState(false)
-  const currentVersion = process.env.TARO_APP_VERSION?.trim() || APP_CHANGELOG[0]?.version || '0.9.12'
+  const currentVersion = process.env.TARO_APP_VERSION?.trim() || APP_CHANGELOG[0]?.version || '0.9.13'
   const copy = () => {
     void Taro.setClipboardData({ data: websiteUrl }).catch(() => {
       void Taro.showToast({ title: '复制失败，请重试', icon: 'none' })
