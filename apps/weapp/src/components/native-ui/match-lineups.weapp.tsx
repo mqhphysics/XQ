@@ -66,19 +66,34 @@ export function NativeLineups({
   guideMode?: boolean
 }) {
   const [officials, setOfficials] = useState<
-    Array<{ role: string; displayName: string; playerId: string | null; userId?: string | null }>
+    Array<{
+      role: string
+      displayName: string
+      playerId: string | null
+      userId?: string | null
+      assignment?: 'SIGNED' | 'SCHEDULED'
+    }>
   >(match.officials || [])
   useEffect(() => {
-    if (guideMode) {
-      setOfficials(match.officials || [])
-      return
-    }
+    const base = match.officials || []
+    setOfficials(base)
+    if (guideMode || !base.some((official) => official.assignment !== 'SCHEDULED')) return
     let active = true
     void request<{ items: typeof officials }>(
       `/public/matches/${encodeURIComponent(match.id)}/referee-people`,
     )
       .then((result) => {
-        if (active) setOfficials(result.items)
+        if (active)
+          setOfficials(
+            base.map((official) => ({
+              ...official,
+              userId:
+                result.items.find(
+                  (item) =>
+                    item.role === official.role && item.displayName === official.displayName,
+                )?.userId ?? null,
+            })),
+          )
       })
       .catch(() => {})
     return () => {
@@ -101,8 +116,7 @@ export function NativeLineups({
   })
   const sideColor = (side: number) => {
     const team = sides[side]?.team
-    return team?.primaryColor &&
-      (side === 0 || team.primaryColor !== sides[0]?.team?.primaryColor)
+    return team?.primaryColor && (side === 0 || team.primaryColor !== sides[0]?.team?.primaryColor)
       ? team.primaryColor
       : side
         ? '#2c5bb8'
@@ -125,6 +139,9 @@ export function NativeLineups({
             <Text>
               {team?.shortName || team?.name || '待定'}
               {lineup?.formation ? ` · ${lineup.formation}` : ''}
+              {lineup?.lineupSource === 'DOCUMENT_PREVIEW' && !lineup.formation
+                ? ` · 四官表 ${lineup.players.filter((player) => player.starter).length}人`
+                : ''}
             </Text>
             {side === 1 && (
               <View
@@ -146,11 +163,11 @@ export function NativeLineups({
         <View className="native-pitch-goal native-pitch-goal--bottom" />
         <View className="native-pitch-penalty-spot native-pitch-penalty-spot--top" />
         <View className="native-pitch-penalty-spot native-pitch-penalty-spot--bottom" />
-        {sides.map(({ side, display, events }) => (
+        {sides.map(({ side, display, events, substitutes }) => (
           <View key={side}>
             {!display.players.length && (
               <Text className={`native-pitch-unavailable native-pitch-unavailable--${side}`}>
-                阵容尚未公布
+                {substitutes.length ? '首发待确认 · 名单见下方' : '首发待确认'}
               </Text>
             )}
             {display.players.map(({ player, point, lane }) => (
@@ -174,12 +191,17 @@ export function NativeLineups({
         ))}
       </View>
       <View className="native-match-benches">
-        {sides.map(({ team, substitutes, side }) => (
+        {sides.map(({ team, substitutes, side, lineup }) => (
           <View key={side}>
             <Text className="native-match-section-title">
-              {team?.shortName || team?.name || '待定'} · 替补
+              {team?.shortName || team?.name || '待定'} ·{' '}
+              {lineup?.lineupSource === 'TEAM_ROSTER' ? '报名名单' : '替补'}
             </Text>
-            {!substitutes.length && <Text className="native-note">替补名单尚未公布</Text>}
+            {!substitutes.length && (
+              <Text className="native-note">
+                {lineup?.appearanceRecorded ? '暂无已记录的替补出场' : '名单待确认'}
+              </Text>
+            )}
             <View className="native-match-bench">
               {substitutes.map((player) => (
                 <Button key={player.id} onClick={() => setSelected(player)}>
@@ -203,6 +225,8 @@ export function NativeLineups({
           ['REFEREE', 'ASSISTANT_REFEREE_1', 'ASSISTANT_REFEREE_2', 'FOURTH_OFFICIAL'] as const
         ).map((role, index) => {
           const official = officials.find((item) => item.role === role)
+          if (!official && role === 'ASSISTANT_REFEREE_2' && match.tournamentName?.includes('女足'))
+            return null
           return (
             <View className="native-match-official" key={role}>
               <Text>{['主裁判', '第一助理裁判', '第二助理裁判', '第四官员'][index]}</Text>
@@ -216,9 +240,10 @@ export function NativeLineups({
                   }}
                 >
                   {official.displayName}
+                  {official.assignment === 'SCHEDULED' ? '（排班）' : ''}
                 </Button>
               ) : (
-                <Text>暂未公布</Text>
+                <Text>待定</Text>
               )}
             </View>
           )

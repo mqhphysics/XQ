@@ -1,6 +1,6 @@
 {
   "name": "@xiaoqiu/api",
-  "version": "0.9.15",
+  "version": "0.9.16",
   "private": true,
   "scripts": {
     "contracts:build": "npm --prefix ../../packages/contracts run build",

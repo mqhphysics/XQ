@@ -1,4 +1,7 @@
-import { NativeContentPager } from '../../components/native-navigation/content-pager.weapp'
+import {
+  NativeContentPager,
+  useNativePanelViewport,
+} from '../../components/native-navigation/content-pager.weapp'
 import { Button, Input, Text, Textarea, View } from '@tarojs/components'
 import { getCurrentInstance } from '@tarojs/taro'
 import { useEffect, useState } from 'react'
@@ -48,7 +51,9 @@ export default function NativeTeamManage({
   const [workspace, setWorkspace] = useState<Workspace | null>(null),
     [dashboard, setDashboard] = useState<TeamDashboardResponse | null>(null)
   const [roster, setRoster] = useState<RosterWorkflowView | null>(null),
-    [rosterError, setRosterError] = useState('')
+    [rosterError, setRosterError] = useState(''),
+    [rosterPending, setRosterPending] = useState(!!tournamentId)
+  const panel = useNativePanelViewport(!!workspace)
   const [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0),
     [edit, setEdit] = useState(false),
@@ -75,28 +80,36 @@ export default function NativeTeamManage({
       return
     }
     setError('')
-    const load = async () => {
-      try {
-        const [nextWorkspace, nextDashboard, nextRoster] = await Promise.all([
-          teamManagementRepository.read(teamId),
-          productRepository.getTeamDashboard(teamId, tournamentId || undefined).catch(() => null),
-          tournamentId
-            ? rosterRepository
-                .read(tournamentId, teamId)
-                .then((data) => ({ data, message: '' }))
-                .catch((issue: Error) => ({ data: null, message: issue.message }))
-            : Promise.resolve({ data: null, message: '请先选择赛事' }),
-        ])
-        if (!active) return
-        setDashboard(nextDashboard)
-        setRoster(nextRoster.data)
-        setRosterError(nextRoster.message)
-        setWorkspace(nextWorkspace)
-      } catch (issue) {
+    setRosterPending(!!tournamentId)
+    void teamManagementRepository
+      .read(teamId)
+      .then((value) => {
+        if (active) setWorkspace(value)
+      })
+      .catch((issue) => {
         if (active) setError(issue instanceof Error ? issue.message : '球队管理读取失败')
-      }
-    }
-    void load()
+      })
+    void productRepository
+      .getTeamDashboard(teamId, tournamentId || undefined)
+      .then((value) => {
+        if (active) setDashboard(value)
+      })
+      .catch(() => {})
+    if (tournamentId)
+      void rosterRepository
+        .read(tournamentId, teamId)
+        .then((value) => {
+          if (active) {
+            setRoster(value)
+            setRosterError('')
+          }
+        })
+        .catch((issue) => {
+          if (active) setRosterError(issue instanceof Error ? issue.message : '大名单暂不可用')
+        })
+        .finally(() => {
+          if (active) setRosterPending(false)
+        })
     return () => {
       active = false
     }
@@ -161,6 +174,8 @@ export default function NativeTeamManage({
             />
             <NativeContentPager
               index={tab}
+              panelId={panel.id}
+              viewportHeight={panel.height}
               onSelect={async (next) => {
                 if (!(await allowNativeLeave())) return false
                 setTab(next)
@@ -193,15 +208,19 @@ export default function NativeTeamManage({
                   tournamentId={tournamentId}
                   players={players}
                 />,
-                <NativeManageSquad
-                  tournamentId={tournamentId}
-                  workspace={workspace}
-                  roster={roster}
-                  rosterError={rosterError || (!tournamentId ? '请先选择赛事' : '')}
-                  onWorkspace={(next) => setWorkspace({ ...next, team: workspace.team })}
-                  onRoster={setRoster}
-                  onReload={() => setAttempt((n) => n + 1)}
-                />,
+                rosterPending && !roster ? (
+                  <DataState kind="loading" title="正在读取大名单" />
+                ) : (
+                  <NativeManageSquad
+                    tournamentId={tournamentId}
+                    workspace={workspace}
+                    roster={roster}
+                    rosterError={rosterError || (!tournamentId ? '请先选择赛事' : '')}
+                    onWorkspace={(next) => setWorkspace({ ...next, team: workspace.team })}
+                    onRoster={setRoster}
+                    onReload={() => setAttempt((n) => n + 1)}
+                  />
+                ),
               ]}
             />
 

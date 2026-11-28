@@ -10,13 +10,8 @@ export function NativeLoadingState({
   description?: string
 }) {
   return (
-    <View
-      className="data-state data-state--loading native-loading-state"
-      role="status"
-      aria-live="polite"
-    >
+    <View className="native-loading-state" role="status" aria-live="polite" aria-label={title}>
       <NativeLoadingRing />
-      <Text className="native-loading-state__title">{title}</Text>
       {description && <Text className="native-loading-state__description">{description}</Text>}
     </View>
   )

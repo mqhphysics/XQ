@@ -87,17 +87,12 @@ export function NativeDialog({
   const scrollPosition = useRef(0),
     scrollLimit = useRef(0),
     focusedInputId = useRef(''),
-    prevViewport = useRef(viewport),
-    revealingRef = useRef(false),
-    lastProgrammaticAt = useRef(0),
-    revealClearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    prevViewport = useRef(viewport)
   const scrollBounds = useRef<{ top: number; bottom: number } | null>(null)
-  const manualSyncTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const dragScrollingRef = useRef(false)
   const [dragScrolling, setDragScrolling] = useState(false)
   const scrollId = contentId + '-scroll'
   const applyScrollTop = (target: number) => {
-    lastProgrammaticAt.current = Date.now()
     setFocusTop((prev) =>
       prev !== undefined && Math.abs(prev - target) < 0.5 ? target + 0.02 : target,
     )
@@ -144,14 +139,7 @@ export function NativeDialog({
           } else if (target.top < scroll.top + 8) {
             nextTop = Math.max(0, Math.round(currentTop - (scroll.top + 8 - target.top)))
           }
-          if (nextTop !== null && Math.abs(nextTop - currentTop) > 4) {
-            revealingRef.current = true
-            clearTimeout(revealClearTimer.current)
-            applyScrollTop(nextTop)
-            revealClearTimer.current = setTimeout(() => {
-              revealingRef.current = false
-            }, 320)
-          }
+          if (nextTop !== null && Math.abs(nextTop - currentTop) > 4) applyScrollTop(nextTop)
         })
       }, 120)
     }
@@ -176,13 +164,6 @@ export function NativeDialog({
       Taro.eventCenter?.off(DIALOG_BLUR_EVENT, onInputBlur)
     }
   }, [viewport, fullScreen, scrollId])
-  useEffect(
-    () => () => {
-      clearTimeout(revealClearTimer.current)
-      clearTimeout(manualSyncTimer.current)
-    },
-    [],
-  )
   useEffect(
     () =>
       registerDialogScroll(contentId, {
@@ -316,18 +297,11 @@ export function NativeDialog({
                 scrollWithAnimation={!dragScrolling}
                 onScroll={(event) => {
                   if (!dragScrollingRef.current) {
-                    const top = event.detail.scrollTop
-                    scrollPosition.current = top
-                    if (!revealingRef.current && Date.now() - lastProgrammaticAt.current > 400) {
-                      focusedInputId.current = ''
-                      clearTimeout(manualSyncTimer.current)
-                      if (focusTop !== undefined) {
-                        manualSyncTimer.current = setTimeout(() => {
-                          setFocusTop(scrollPosition.current)
-                        }, 180)
-                      }
-                    }
+                    scrollPosition.current = event.detail.scrollTop
                   }
+                }}
+                onTouchMove={() => {
+                  if (!dragScrollingRef.current) focusedInputId.current = ''
                 }}
                 style={`height:${height}px;`}
               >

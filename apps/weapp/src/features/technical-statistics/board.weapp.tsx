@@ -21,7 +21,6 @@ import {
 import {
   recentRecords,
   recorderGeometry,
-  recorderModeOf,
   recorderRows,
   recorderTeamState,
   resolveRecorderLineup,
@@ -68,14 +67,13 @@ export function NativeTechnicalBoard({
 }) {
   const { workspace, error, busy, unsynced } = recorder
   const user = readSession()?.user,
-    owner = `${user?.organizationId}:${user?.id}`,
-    modeKey = `xiaoqiu:recorder-mode:${owner}`
+    owner = `${user?.organizationId}:${user?.id}`
   const [side, setSide] = useState(0),
     [playerId, setPlayerId] = useState<string | null>(null),
     [lineups, setLineups] = useState<Record<string, RecorderLineup>>({}),
     [sorting, setSorting] = useState(false),
     [swapping, setSwapping] = useState<string | null>(null),
-    [mode, setMode] = useState<RecorderMode>(() => recorderModeOf(read(modeKey))),
+    [mode, setMode] = useState<RecorderMode>('lite'),
     [pulse, setPulse] = useState<{ id: number; key: string } | null>(null)
   const [available, setAvailable] = useState(() => Taro.getWindowInfo().windowHeight - 110)
   const sequence = useRef(0),
@@ -133,7 +131,6 @@ export function NativeTechnicalBoard({
   const switchMode = (next: RecorderMode) => {
     if (next === mode) return
     setMode(next)
-    write(modeKey, next)
   }
   const geometry = recorderGeometry(available, mode, true),
     rows = recorderRows(mode),

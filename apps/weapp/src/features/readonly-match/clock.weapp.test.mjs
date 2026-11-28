@@ -78,7 +78,10 @@ function harness(onChanged, snapshot = {}) {
         eventCenter: { on() {}, off() {}, trigger() {} },
         setClipboardData: async () => {},
         showToast: async () => {},
-        showModal: async () => ({ confirm: true }),
+        showModal: async ({ confirmText }) => {
+          assert.ok(!confirmText || [...confirmText].length <= 4)
+          return { confirm: true }
+        },
       },
       useDidHide() {},
       useDidShow() {},
@@ -263,9 +266,7 @@ test('authorized live controls open unified modal for phases, startedAt, resetTo
   await setImmediate()
 
   controlNodes = h.render(false, true)
-  const resetBtn = controlNodes.find(
-    (n) => n.type === 'Button' && n.props?.className === 'native-match-clock__reset-btn',
-  )
+  const resetBtn = controlNodes.find((n) => n.type === 'NativeDialog')?.props.footer
   assert.ok(resetBtn)
   resetBtn.props.onClick()
   await setImmediate()

@@ -35,10 +35,10 @@ function nodes(node) {
   if (Array.isArray(node)) return node.flatMap(nodes)
   return [node, ...nodes(node.props?.children)]
 }
-test('row board: seven players on top, full/精简 rows, recent strip, persisted mode and substitution', () => {
+test('row board opens in 精简 and supports the full set, undo and substitution', () => {
   const state = [],
     writes = [],
-    storage = new Map()
+    storage = new Map([['xiaoqiu:recorder-mode:org:user', 'full']])
   let cursor = 0
   const roster = (prefix, count) =>
     Array.from({ length: count }, (_, index) => ({
@@ -126,6 +126,11 @@ test('row board: seven players on top, full/精简 rows, recent strip, persisted
   const players = (tree) =>
     nodes(tree).filter((node) => String(node.props?.id || '').startsWith('record-player-'))
   let tree = render()
+  assert.equal(keys(tree).length, 8)
+  nodes(tree)
+    .find((node) => node.props?.className?.startsWith('native-record-mode__item') && node.props.children === '完整')
+    .props.onClick()
+  tree = render()
   assert.equal(keys(tree).length, 17)
   assert.deepEqual(
     players(tree).map((node) => node.props.id),
@@ -162,7 +167,7 @@ test('row board: seven players on top, full/精简 rows, recent strip, persisted
     .props.onClick()
   tree = render()
   assert.match(JSON.stringify(keys(tree).at(-1).props.children), /获得角球.*0/)
-  // 精简 keeps only 犯规/机会/射门, grows the rows and is remembered locally.
+  // The selector can return to the three lite metrics within this visit.
   nodes(tree)
     .find(
       (node) =>
@@ -172,7 +177,6 @@ test('row board: seven players on top, full/精简 rows, recent strip, persisted
     .props.onClick()
   tree = render()
   assert.equal(keys(tree).length, 8)
-  assert.equal(storage.get('xiaoqiu:recorder-mode:org:user'), 'lite')
   assert.match(nodes(tree)[0].props.className, /is-lite/)
   // Long-press a player then pick a substitute: a8 comes on in a1's slot.
   players(tree)[0].props.onLongPress()

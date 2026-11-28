@@ -1,9 +1,9 @@
 .native-page-toolbar__actions {
-  flex: 1;
-  min-width: 0;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   justify-content: center;
-  padding-right: 22px;
 }
 .native-recording-tools {
   display: flex;
@@ -16,9 +16,9 @@
   align-items: center;
   justify-content: center;
   gap: 9px;
-  min-height: 68px;
+  min-height: 80px;
   margin: 0;
-  padding: 10px 15px;
+  padding: 10px 32px;
   border: 0;
   border-radius: 13px;
   background: #e9f0e3;

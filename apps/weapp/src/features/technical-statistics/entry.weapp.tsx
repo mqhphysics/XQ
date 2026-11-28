@@ -83,6 +83,7 @@ export function NativeTechnicalEntry({
   const [checkingInfo, setCheckingInfo] = useState(false)
   const [clockRequest, setClockRequest] = useState(0)
   const [reportOpen, setReportOpen] = useState(false)
+  const [clockOpen, setClockOpen] = useState(false)
   const [lockModal, setLockModal] = useState<{ title: string; reason: string } | null>(null)
   const pendingInfoTap = useRef(false)
   const usedAutoOpen = useRef(false)
@@ -107,7 +108,7 @@ export function NativeTechnicalEntry({
     }
   }, [matchId])
   const modalOpenRef = useRef(false)
-  modalOpenRef.current = Boolean(reportOpen || lockModal)
+  modalOpenRef.current = Boolean(reportOpen || lockModal || clockOpen)
   const active = useContext(NativeDetailActiveContext)
   const [shown, setShown] = useState(true)
   useDidShow(() => setShown(true))
@@ -227,7 +228,16 @@ export function NativeTechnicalEntry({
       setCheckingInfo(false)
       if (timer) clearTimeout(timer)
     }
-  }, [user?.id, user?.organizationId, hasRecorderRole, matchId, tournamentId, shown, active, match])
+  }, [
+    user?.id,
+    user?.organizationId,
+    hasRecorderRole,
+    matchId,
+    tournamentId,
+    shown,
+    active,
+    finished,
+  ])
 
   const showTools = Boolean(user) && (hasRecorderRole || entry.hasScope)
   if (!showTools) return null
@@ -260,6 +270,7 @@ export function NativeTechnicalEntry({
           allowStart
           allowLiveControls
           openRequest={clockRequest}
+          onDialogOpenChange={setClockOpen}
           onOpenTechnical={entry.techAllowed ? () => void openNativeTechnical(matchId) : undefined}
           onFinished={handoff}
         />

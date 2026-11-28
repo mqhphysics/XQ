@@ -397,6 +397,7 @@ export interface MatchExperienceResponse extends MatchSummary {
     role: 'REFEREE' | 'ASSISTANT_REFEREE_1' | 'ASSISTANT_REFEREE_2' | 'FOURTH_OFFICIAL'
     displayName: string
     playerId: string | null
+    assignment?: 'SIGNED' | 'SCHEDULED'
   }>
   periodMinutes?: number
   summary: string | null

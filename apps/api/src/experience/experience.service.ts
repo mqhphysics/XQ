@@ -2292,7 +2292,10 @@ export class ExperienceService {
           const appearances = (isOfficialFact ? match.appearances : []).filter(
             (appearance) => appearance.teamId === team.id,
           )
-          if (appearances.length)
+          if (
+            appearances.some((appearance) => appearance.starter) ||
+            (!documented && appearances.length)
+          )
             return {
               team: mapTeam(team),
               captainPlayerId,

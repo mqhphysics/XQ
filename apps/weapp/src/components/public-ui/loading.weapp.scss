@@ -1,24 +1,21 @@
-page .data-state.native-loading-state {
+page .native-loading-state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   box-sizing: border-box;
   width: 100%;
-  min-height: max(360px, calc(100vh - 340px));
-  padding: 40px 24px;
+  min-height: 0;
+  padding: 52px 24px 36px;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   background: transparent;
   text-align: center;
 }
-.native-loading-state__title {
-  display: block;
-  margin-top: 20px;
-  color: #62765f;
-  font-size: 27px;
-  line-height: 1.5;
+.native-loading-state .native-loading-ring {
+  width: 64px;
+  height: 64px;
 }
 .native-loading-state__description {
   display: block;

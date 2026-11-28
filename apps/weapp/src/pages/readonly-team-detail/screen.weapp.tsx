@@ -2,6 +2,7 @@ import { requestNativeLogin } from '../../features/product/login-return.weapp'
 import {
   NativeContentPager,
   measureNativeContent,
+  useNativePanelViewport,
 } from '../../components/native-navigation/content-pager.weapp'
 import { Button, Input, Picker, Text, View } from '@tarojs/components'
 import Taro, { getCurrentInstance } from '@tarojs/taro'
@@ -65,6 +66,7 @@ export default function NativeTeamScreen({
   const [tab, setTab] = useNativeRouteState('team-tab-v2', 0)
   const [wideTab, setWideTab] = useNativeRouteState('team-tab-wide', 0)
   const wide = nativeWideWindow(useNativeViewport())
+  const panel = useNativePanelViewport(!!data && !wide, compact ? 66 : 12)
   const viewer = useNativeCurrentUser()
   const canManage =
     data?.team.id === teamId && viewer && managedTeamIds(viewer, [teamId]).includes(teamId)
@@ -156,6 +158,7 @@ export default function NativeTeamScreen({
                 active={wide ? wideTab === 0 : tab === 0}
                 wide={wide}
                 compact={compact}
+                {...(!wide ? { viewportHeight: panel.height } : {})}
                 emptyText="暂无已公布赛程"
                 perspectiveTeamIds={perspectiveTeamIds}
               />
@@ -393,6 +396,9 @@ export default function NativeTeamScreen({
                 <NativeContentPager
                   index={tab}
                   onSelect={setTab}
+                  panelId={panel.id}
+                  viewportHeight={panel.height}
+                  ownScrollIndex={0}
                   pages={[posts, schedule, roster, stats, facts].map(
                     (_, index, list) => list[[1, 2, 3, 0, 4][index]!],
                   )}

@@ -199,3 +199,56 @@
   border: 0;
   line-height: 1.4;
 }
+.native-match-clock__score-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 32px minmax(0, 1fr) 104px;
+  align-items: center;
+  gap: 12px;
+}
+.native-match-clock__score-row .native-field:first-child {
+  grid-column: 2;
+}
+.native-match-clock__score-row .native-button.native-button {
+  width: 100%;
+  padding: 0;
+}
+.native-match-clock__score-row .native-field.native-field,
+.native-match-clock__score-row .native-button.native-button {
+  box-sizing: border-box;
+  height: 76px;
+  min-height: 76px;
+  min-width: 0;
+  margin: 0;
+  text-align: center;
+}
+.native-match-clock__score-separator {
+  line-height: 1;
+  text-align: center;
+  font-size: 42px;
+  font-weight: 750;
+}
+.native-match-clock__status-time {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 5px;
+  font-size: 23px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.native-match-clock__status-link {
+  color: #517454;
+}
+.native-match-clock__workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.native-match-clock__workbench-time,
+.native-match-clock__workbench-score {
+  text-align: center;
+  font-weight: 750;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}

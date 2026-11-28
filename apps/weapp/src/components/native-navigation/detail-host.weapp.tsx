@@ -239,7 +239,7 @@ export function NativeDetailHost() {
     <RootPortal>
       <View
         className="native-detail-host"
-        style={`display:${visible ? 'block' : 'none'};pointer-events:${history.cursor >= 0 || dragging ? 'auto' : 'none'};`}
+        style={`pointer-events:${visible && (history.cursor >= 0 || dragging) ? 'auto' : 'none'};`}
       >
         <DetailTrack ref={track}>{scenes}</DetailTrack>
       </View>

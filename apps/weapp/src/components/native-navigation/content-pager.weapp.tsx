@@ -1,4 +1,4 @@
-import { Swiper, SwiperItem, View } from '@tarojs/components'
+import { ScrollView, Swiper, SwiperItem, View } from '@tarojs/components'
 import Taro, { useDidHide, useDidShow } from '@tarojs/taro'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
@@ -8,16 +8,57 @@ import {
 
 const layoutEvent = 'xiaoqiu:native-content-layout'
 export const measureNativeContent = () => Taro.eventCenter.trigger(layoutEvent)
+export function useNativePanelViewport(ready: boolean, reserveBottom = 12) {
+  const id = `native-panel-${useId().replace(/[^a-z0-9]/gi, '')}`
+  const [height, setHeight] = useState(() => Math.max(140, Taro.getWindowInfo().windowHeight - 340))
+  useEffect(() => {
+    if (!ready) return
+    let active = true
+    const measure = () =>
+      Taro.nextTick(() => {
+        if (!active) return
+        const item = '#' + id
+        const query = Taro.createSelectorQuery()
+        for (const prefix of ['', '.native-detail-host >>> ', '.native-main-root >>> '])
+          query.select(prefix + item).boundingClientRect()
+        query.exec((values: Array<{ top?: number } | null>) => {
+          const top = values.find((value) => typeof value?.top === 'number')?.top
+          if (!active || top === undefined || top < 0) return
+          const win = Taro.getWindowInfo()
+          setHeight(
+            Math.max(
+              140,
+              Math.floor((win.safeArea?.bottom ?? win.windowHeight) - top - reserveBottom),
+            ),
+          )
+        })
+      })
+    const timer = setTimeout(measure, 50)
+    Taro.eventCenter.on(layoutEvent, measure)
+    Taro.onWindowResize(measure)
+    return () => {
+      active = false
+      clearTimeout(timer)
+      Taro.eventCenter.off(layoutEvent, measure)
+      Taro.offWindowResize(measure)
+    }
+  }, [ready, id, reserveBottom])
+  return { id, height }
+}
 export function NativeContentPager({
   index,
   onSelect,
   pages,
   viewportHeight,
+  panelId,
+  ownScrollIndex,
 }: {
   index: number
   onSelect: (index: number) => void | boolean | Promise<void | boolean>
   pages: ReactNode[]
   viewportHeight?: number
+  panelId?: string
+  ownScrollIndex?: number
 }) {
   const id = `native-content-${useId().replace(/[^a-z0-9]/gi, '')}`
   const [displayed, setDisplayed] = useState(index)
@@ -91,6 +132,7 @@ export function NativeContentPager({
   const gestures = useNestedNativeSwipe(index, pages.length, () => {}, true, true)
   return (
     <View
+      {...(panelId ? { id: panelId } : {})}
       className="native-content-viewport"
       onClick={measureNativeContent}
       {...gestures}
@@ -128,7 +170,19 @@ export function NativeContentPager({
         {pages.map((page, i) => (
           <SwiperItem key={i}>
             <View id={`${id}-${i}`} className="native-content-slide">
-              {visited.current.has(i) ? page : null}
+              {visited.current.has(i) &&
+                (viewportHeight && i !== ownScrollIndex ? (
+                  <ScrollView
+                    scrollY
+                    enhanced
+                    showScrollbar={false}
+                    style={`height:${viewportHeight}px;`}
+                  >
+                    <View className="native-content-scroll-body">{page}</View>
+                  </ScrollView>
+                ) : (
+                  page
+                ))}
             </View>
           </SwiperItem>
         ))}

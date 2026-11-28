@@ -25,6 +25,40 @@ export function documentMatchLineup(
   )
     return null
   const data = evidence.lineup
+  if (Array.isArray(data.starterNumbers)) {
+    const numbers = data.starterNumbers
+    if (
+      !numbers.length ||
+      numbers.length > 11 ||
+      numbers.some((n) => typeof n !== 'string' || !/^\d{1,3}$/.test(n)) ||
+      new Set(numbers).size !== numbers.length
+    )
+      return null
+    const players = numbers.map((number: string) => {
+      const matched = entries.filter((entry) => entry.shirtNumber === number)
+      const entry = matched.length === 1 ? matched[0] : undefined
+      return {
+        id: entry?.playerProfileId ?? `pending:${context.matchId}:${context.teamId}:${number}`,
+        displayName: entry?.displayName ?? `${number}号`,
+        shirtNumber: number,
+        position: entry?.playerProfile.position ?? null,
+        avatarUrl: entry ? playerAvatar(entry.playerProfile) : null,
+        starter: true,
+        minutesPlayed: null,
+        pitchPosition: null,
+        identityPending: !entry,
+      }
+    })
+    return {
+      formation: null,
+      captainPlayerId: null,
+      lineupSource: 'DOCUMENT_PREVIEW' as const,
+      appearanceRecorded: false,
+      confirmedVersion: null,
+      confirmedAt: null,
+      players,
+    }
+  }
   if (!Array.isArray(data.slots) || data.slots.length !== 8 || typeof data.formation !== 'string')
     return null
   const rows = data.formation.split('-').map(Number)

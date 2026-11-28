@@ -277,6 +277,30 @@ export function NativeMatchContent({
               {statusBadge.blinking && <View className="native-live-dot" />}
               <Text>{statusBadge.label}</Text>
             </View>
+            {!guideMode && (
+              <NativeMatchClock
+                matchId={match.id}
+                initial={match.clock}
+                timerOnly
+                onChanged={(clock) => {
+                  setLiveClock(clock)
+                  const running = [
+                    'FIRST_HALF',
+                    'HALF_TIME',
+                    'SECOND_HALF',
+                    'PENALTY_SHOOTOUT',
+                    'FINISHED',
+                  ].includes(clock.phase)
+                  if (
+                    !guideMode &&
+                    ((match.status === 'SCHEDULED' && running) ||
+                      (match.status === 'LIVE' &&
+                        (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
+                  )
+                    void onRefresh()
+                }}
+              />
+            )}
           </View>
           <Text className="native-match-meta__venue">{match.venue?.name || '场地待定'}</Text>
         </View>
@@ -311,32 +335,34 @@ export function NativeMatchContent({
           />
         </View>
         <Text className="native-match-kickoff">{knockoutMatchTime(match.scheduledStartAt)}</Text>
-        <NativeMatchClock
-          matchId={match.id}
-          initial={match.clock}
-          allowStart={guideMode}
-          allowLiveControls={guideMode}
-          controlButtonId={guide?.clockButtonId}
-          onDialogOpenChange={guide?.onClockDialogChange}
-          guideHandlers={guide?.clockHandlers}
-          onChanged={(clock) => {
-            setLiveClock(clock)
-            const running = [
-              'FIRST_HALF',
-              'HALF_TIME',
-              'SECOND_HALF',
-              'PENALTY_SHOOTOUT',
-              'FINISHED',
-            ].includes(clock.phase)
-            if (
-              !guideMode &&
-              ((match.status === 'SCHEDULED' && running) ||
-                (match.status === 'LIVE' &&
-                  (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
-            )
-              void onRefresh()
-          }}
-        />
+        {guideMode && (
+          <NativeMatchClock
+            matchId={match.id}
+            initial={match.clock}
+            allowStart={guideMode}
+            allowLiveControls={guideMode}
+            controlButtonId={guide?.clockButtonId}
+            onDialogOpenChange={guide?.onClockDialogChange}
+            guideHandlers={guide?.clockHandlers}
+            onChanged={(clock) => {
+              setLiveClock(clock)
+              const running = [
+                'FIRST_HALF',
+                'HALF_TIME',
+                'SECOND_HALF',
+                'PENALTY_SHOOTOUT',
+                'FINISHED',
+              ].includes(clock.phase)
+              if (
+                !guideMode &&
+                ((match.status === 'SCHEDULED' && running) ||
+                  (match.status === 'LIVE' &&
+                    (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
+              )
+                void onRefresh()
+            }}
+          />
+        )}
         {match.statusReason && <Text className="native-match-reason">{match.statusReason}</Text>}
         {match.status === 'FINISHED' && match.resultStatus === 'LIVE_PREVIEW' && (
           <Text className="native-match-reason">
@@ -912,7 +938,7 @@ function NativeRatings({
         )}
       </View>
       <NativeMatchCheckin matchId={match.id} guideMode={guideMode} />
-      <View className="native-review-card">
+      <View className="native-review-card native-match-comment-card">
         <Text className="native-match-section-title">评论</Text>
         {commentsEnabled && finished && (guideMode || readSession()) && (
           <NativeSocialInput
@@ -944,7 +970,7 @@ function NativeRatings({
             </View>
           ))
         ) : (
-          <Text className="native-note">暂无评论</Text>
+          <Text className="native-match-comment-empty">暂无评论</Text>
         )}
       </View>
     </View>
