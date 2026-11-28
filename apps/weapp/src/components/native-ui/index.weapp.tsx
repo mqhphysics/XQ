@@ -4,11 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { NativeDialogProps } from './index'
 import { holdNativeOverlay } from '../../features/native-navigation/overlay.weapp'
 import { registerDialogScroll } from '../../features/native-navigation/dialog-scroll.weapp'
-import {
-  DIALOG_BLUR_EVENT,
-  DIALOG_FOCUS_EVENT,
-  useDialogViewport,
-} from './dialog-viewport.weapp'
+import { DIALOG_BLUR_EVENT, DIALOG_FOCUS_EVENT, useDialogViewport } from './dialog-viewport.weapp'
 import { dialogBodyHeight } from './dialog-size.logic'
 import {
   confirmNativeDiscard,
@@ -52,8 +48,7 @@ export function NativeDialog({
     typeof Taro.getMenuButtonBoundingClientRect === 'function'
       ? Taro.getMenuButtonBoundingClientRect()
       : null
-  const capsuleBottom =
-    menu && menu.bottom > 0 ? menu.bottom : (info.statusBarHeight || 20) + 38
+  const capsuleBottom = menu && menu.bottom > 0 ? menu.bottom : (info.statusBarHeight || 20) + 38
   const topInset = Math.max(16, Math.ceil(capsuleBottom + 8))
   const viewport = useDialogViewport(info)
   const bodyViewport = Math.max(220, viewport - Math.max(0, topInset - 16))
@@ -267,7 +262,6 @@ export function NativeDialog({
     <RootPortal>
       <View
         className={`native-dialog-mask${fullScreen ? ' native-dialog-mask--fullscreen' : ''}`}
-        catchMove
         onClick={() => {
           if (!busy) void requestClose()
         }}
@@ -275,9 +269,7 @@ export function NativeDialog({
         <View
           className="native-dialog-layout"
           style={
-            fullScreen
-              ? ''
-              : `height:${viewport}px;padding-top:${topInset}px;padding-bottom:16px;`
+            fullScreen ? '' : `height:${viewport}px;padding-top:${topInset}px;padding-bottom:16px;`
           }
         >
           <View

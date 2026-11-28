@@ -122,6 +122,32 @@
 .native-player-detail .native-profile-cover__identity {
   gap: 22px;
 }
+.native-team-history {
+  padding-left: 20px;
+}
+.native-team-history__item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 0 26px 26px;
+  border-left: 2px solid #cadeca;
+  color: #355943;
+  font-size: 26px;
+}
+.native-team-history__item::before {
+  position: absolute;
+  top: 11px;
+  left: -7px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #528367;
+  content: '';
+}
+.native-team-history__item > text:first-child {
+  font-weight: 700;
+}
 .native-player-detail .native-profile-portrait {
   display: flex;
   align-items: center;

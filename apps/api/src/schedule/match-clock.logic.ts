@@ -3,6 +3,7 @@ import type { AuthenticatedSession } from '../auth/auth.service'
 
 export const AUTO_START_GRACE_MS = 10 * 60000
 export const AUTO_START_OFFSET_MS = 5 * 60000
+export const MANUAL_START_HOLD = 'WAITING_START'
 export type ClockMatch = {
   id: string
   organizationId: string
@@ -101,7 +102,8 @@ export function matchClockView(
     periods = config?.periods ?? 2,
     intervalMinutes = config?.intervalMinutes ?? (periodMinutes <= 20 ? 10 : 20)
   const planned = match.scheduledStartAt?.getTime() ?? null
-  const autoStartsAt = planned === null ? null : planned + AUTO_START_GRACE_MS
+  const autoStartsAt =
+    planned === null || match.livePhase === MANUAL_START_HOLD ? null : planned + AUTO_START_GRACE_MS
   const manualLivePhase = isLiveClockPhase(match.livePhase) ? match.livePhase : null
   const unavailable = ['DRAFT', 'POSTPONED', 'CANCELLED'].includes(match.status)
   const endedByMatch = Boolean(match.actualEndedAt) || match.status === 'FINISHED'
@@ -114,11 +116,7 @@ export function matchClockView(
   }
 
   const startSource =
-    match.actualStartedAt || manualLivePhase
-      ? 'MANUAL'
-      : started !== null
-        ? 'AUTO'
-        : 'PENDING'
+    match.actualStartedAt || manualLivePhase ? 'MANUAL' : started !== null ? 'AUTO' : 'PENDING'
   const basis = started ?? (planned === null ? null : planned + AUTO_START_OFFSET_MS)
   const period = periodMinutes * 60000,
     interval = intervalMinutes * 60000
@@ -130,7 +128,7 @@ export function matchClockView(
     match.actualEndedAt?.getTime() ??
     (endedByMatch
       ? (end ?? now)
-      : !activeManualPhase && end !== null && now >= end
+      : started !== null && !activeManualPhase && end !== null && now >= end
         ? end
         : null)
 
@@ -206,7 +204,7 @@ export function matchClockView(
     halfTimeStartsAt: iso(firstEnd),
     secondHalfStartsAt: iso(secondStart),
     endedAt: iso(ended),
-    canStart: permitted && phase === 'PENDING' && !unavailable,
+    canStart: permitted && activeMatchWindow && startSource !== 'MANUAL',
     canManageLive: permitted && activeMatchWindow,
     canEditStream: streamPermitted && activeMatchWindow,
   }

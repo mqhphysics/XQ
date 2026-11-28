@@ -1,4 +1,5 @@
 import { Button, Picker, Text, View } from '@tarojs/components'
+import Taro from '@tarojs/taro'
 import { nativeBack } from '../native-navigation/index.weapp'
 import { useMemo, useRef, useState } from 'react'
 import { DataState } from '../../components/public-ui'
@@ -18,6 +19,7 @@ import { NativeTechnicalSummary } from './summary.weapp'
 import { NativeTechnicalBoard } from './board.weapp'
 import { NativeMatchClock } from '../readonly-match/clock.weapp'
 import { NativeCornerIcon } from './corner-icon.weapp'
+import { nativeRecordingFinished } from './recording-events.weapp'
 import './technical.weapp.scss'
 export function NativeTechnicalScreen({ matchId }: { matchId: string }) {
   const recorder = useTechnicalRecorder(matchId),
@@ -55,7 +57,13 @@ export function NativeTechnicalScreen({ matchId }: { matchId: string }) {
         />
       </>
     )
-  if (mode === 'board') return <NativeTechnicalBoard recorder={recorder} onMode={setMode} />
+  const handoff = async () => {
+    await Taro.navigateBack()
+    Taro.eventCenter.trigger(nativeRecordingFinished, matchId)
+  }
+  const onFinished = matchId === 'guide-match-01' ? undefined : handoff
+  if (mode === 'board')
+    return <NativeTechnicalBoard recorder={recorder} onMode={setMode} onFinished={onFinished} />
   const team = workspace.teams[side] || workspace.teams[0]!,
     state = derived!.state,
     row = (
@@ -126,7 +134,13 @@ export function NativeTechnicalScreen({ matchId }: { matchId: string }) {
         <Text>技术统计</Text>
         <Text>{workspace.teams.map((t) => t.shortName).join(' vs ')}</Text>
       </View>
-      <NativeMatchClock matchId={matchId} allowStart={workspace.canRecord} />
+      <NativeMatchClock
+        matchId={matchId}
+        allowStart={workspace.canRecord}
+        allowLiveControls={workspace.canRecord}
+        beforeFinish={recorder.flush}
+        onFinished={onFinished}
+      />
       <View className="native-technical__sync">
         <View className={error ? 'is-warning' : unsynced ? 'is-pending' : 'is-saved'} />
         <Text>

@@ -22,7 +22,7 @@ test('automatic clock waits ten minutes then uses a kickoff five minutes after t
   assert.equal(automatic.elapsedSeconds, 300)
   assert.equal(automatic.startedAt, new Date(start.getTime() + 5 * 60000).toISOString())
   assert.equal(automatic.startSource, 'AUTO')
-  assert.equal(automatic.canStart, false)
+  assert.equal(automatic.canStart, true)
 })
 test('manual kickoff sets the server clock basis and the configured half-time pauses playing time', () => {
   const actual = new Date(start.getTime() + 5 * 60000),

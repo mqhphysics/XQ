@@ -341,25 +341,42 @@ test(
       const automaticClock = (
         await http
           .get(`/api/public/matches/${automatic.id}/clock`)
+          .set('authorization', tokens[0]!)
           .set('x-organization-id', org.id)
           .expect(200)
       ).body
       assert.equal(automaticClock.startSource, 'AUTO')
       assert.equal(automaticClock.startedAt, new Date(kickoff.getTime() + 5 * 60000).toISOString())
       assert.equal(automaticClock.elapsedSeconds, 300)
-      const noReset = (
+      assert.equal(automaticClock.canStart, true)
+      const lateStart = (
         await http
           .post(`/api/matches/${automatic.id}/start`)
           .set('authorization', tokens[0]!)
           .send({ clientActionId: randomUUID() })
           .expect(200)
       ).body
-      assert.equal(noReset.startedAt, new Date(kickoff.getTime() + 5 * 60000).toISOString())
-      assert.equal(noReset.startSource, 'AUTO')
+      assert.equal(lateStart.startedAt, new Date(now).toISOString())
+      assert.equal(lateStart.startSource, 'MANUAL')
+      const liveState = (data: Record<string, unknown>, actor = 0) =>
+        http
+          .post(`/api/matches/${automatic.id}/live-state`)
+          .set('authorization', tokens[actor]!)
+          .send({ clientActionId: randomUUID(), ...data })
+      await liveState({ resetToScheduled: true }, 2).expect(403)
+      const reset = (await liveState({ resetToScheduled: true }).expect(200)).body
+      assert.equal(reset.phase, 'PENDING')
+      await clockService.tick(new Date(now + 60000))
       const automaticRow = await db.match.findUniqueOrThrow({ where: { id: automatic.id } })
       assert.equal(automaticRow.actualStartedAt, null)
+      assert.equal(automaticRow.status, 'SCHEDULED')
       assert.equal(automaticRow.homeScore, null)
       assert.equal(automaticRow.confirmedReportVersion, null)
+      await http
+        .post(`/api/matches/${automatic.id}/start`)
+        .set('authorization', tokens[0]!)
+        .send({ clientActionId: randomUUID() })
+        .expect(200)
       const corner = { ...operation(), metric: 'CORNER', playerId: null }
       const cornerPath = `/api/matches/${automatic.id}/technical-statistics`
       await http
@@ -396,6 +413,81 @@ test(
         .get(cornerPath + '?schemaVersion=3')
         .set('authorization', tokens[0]!)
         .expect(200)
+      const goalWorkspace = await read(automatic.id)
+      const scorer = goalWorkspace.homeTeam.players[0].id
+      now += 6 * 60000
+      const goal = { ...operation(), playerId: scorer, metric: 'SHOT', outcome: 'GOAL' }
+      const appendGoal = (version: number, operations: unknown[]) =>
+        http
+          .post(cornerPath)
+          .set('authorization', tokens[0]!)
+          .send({ schemaVersion: 3, expectedVersion: version, operations })
+      await appendGoal(1, [goal]).expect(200)
+      await appendGoal(1, [goal]).expect(200)
+      const event = await db.matchEvent.findUniqueOrThrow({ where: { id: goal.id } })
+      assert.equal(event.playerId, scorer)
+      assert.equal(event.minute, 6)
+      assert.equal((await read(automatic.id)).officialResult.homeScore, 1)
+      await appendGoal(2, [
+        {
+          id: randomUUID(),
+          kind: 'UNDO',
+          targetId: goal.id,
+          occurredAt: new Date(now).toISOString(),
+        },
+      ]).expect(200)
+      assert.equal((await read(automatic.id)).officialResult.homeScore, 0)
+      assert.equal(await db.matchEvent.count({ where: { id: goal.id } }), 0)
+      await appendGoal(3, [{ ...goal, id: randomUUID() }]).expect(200)
+      assert.equal((await liveState({ phase: 'HALF_TIME' }).expect(200)).body.phase, 'HALF_TIME')
+      assert.equal(
+        (await liveState({ phase: 'SECOND_HALF' }).expect(200)).body.phase,
+        'SECOND_HALF',
+      )
+      assert.equal((await liveState({ finish: true }).expect(200)).body.phase, 'FINISHED')
+      const reportAfterFinish = await read(automatic.id)
+      assert.equal(reportAfterFinish.officialResult.homeScore, 1)
+      assert.equal(reportAfterFinish.confirmedReportVersion, null)
+      assert.equal(await db.matchEvent.count({ where: { matchId: automatic.id, type: 'GOAL' } }), 1)
+      const handoff = (
+        await http
+          .get(`/api/public/matches/${automatic.id}/experience`)
+          .set('x-organization-id', org.id)
+          .set('authorization', tokens[0]!)
+          .expect(200)
+      ).body
+      assert.equal(handoff.events.length, 1)
+      assert.equal(handoff.events[0].player.id, scorer)
+      const finalEditor = await begin(automatic.id)
+      const finalReport = {
+        ...command(finalEditor, 'CONFIRM_SCORE'),
+        fields: {
+          ...fields,
+          homeScore: '1',
+          events: [
+            {
+              clientEventId: handoff.events[0].id,
+              side: 'HOME',
+              kind: 'GOAL',
+              playerId: scorer,
+              minute: String(handoff.events[0].minute),
+              addedMinute: '',
+              relatedPlayerId: '',
+            },
+          ],
+        },
+      }
+      const finalSave = await http
+        .post(`/api/matches/${automatic.id}/report`)
+        .set('authorization', tokens[0]!)
+        .send(finalReport)
+        .expect(200)
+      assert.equal(finalSave.body.inline.completed, true)
+      const finalEvents = await db.matchEvent.findMany({ where: { matchId: automatic.id } })
+      assert.deepEqual(
+        finalEvents.map((item) => [item.type, item.playerId, item.minute]),
+        [['GOAL', scorer, 6]],
+      )
       for (const fixture of inactive) {
         const workspace = await read(fixture.id)
         assert.equal(workspace.permissions.canEdit, false)

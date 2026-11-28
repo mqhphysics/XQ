@@ -312,6 +312,16 @@ export interface TeamDashboardResponse {
       }>
     | undefined
   constituentColleges?: string[] | undefined
+  teamHistory?:
+    | Array<{
+        teamId: string
+        teamName: string
+        tournamentId: string
+        tournamentName: string
+        date: string
+        colleges: string[]
+      }>
+    | undefined
   relatedTeams?:
     | Array<{
         id: string

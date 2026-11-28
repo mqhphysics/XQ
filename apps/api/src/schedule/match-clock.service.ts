@@ -17,6 +17,7 @@ import type { Prisma } from '../generated/prisma/client'
 import type { UpdateMatchLiveStateDto } from './match-clock.dto'
 import {
   AUTO_START_GRACE_MS,
+  MANUAL_START_HOLD,
   clockAdministrator,
   clockStartPermission,
   clockStreamPermission,
@@ -176,7 +177,7 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
       const permitted = clockStartPermission(fresh, match, now)
       const streamPermitted = clockStreamPermission(fresh, match)
       const initial = matchClockView(match, rules, now, permitted, streamPermitted)
-      if (initial.startSource === 'PENDING' && initial.phase !== 'FINISHED' && !initial.canStart)
+      if (!initial.canStart && initial.phase !== 'FINISHED' && initial.startSource !== 'MANUAL')
         throw failure(403, '比赛开始前30分钟才能手动开始')
       let changed = match
       if (initial.canStart) {
@@ -232,11 +233,24 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
     input: UpdateMatchLiveStateDto,
     requestId: string,
   ) {
+    const hasScore = input.homeScore !== undefined && input.awayScore !== undefined
+    if ((input.homeScore === undefined) !== (input.awayScore === undefined))
+      throw badRequest('请同时填写双方比分')
+    if (
+      (input.resetToScheduled || input.finish) &&
+      (input.phase !== undefined ||
+        input.startedAt !== undefined ||
+        hasScore ||
+        (input.resetToScheduled && input.finish))
+    )
+      throw badRequest('请分开保存比赛阶段、比分和结束操作')
     if (
       input.phase === undefined &&
       input.liveStreamUrl === undefined &&
       input.startedAt === undefined &&
-      !input.resetToScheduled
+      !input.resetToScheduled &&
+      !input.finish &&
+      !hasScore
     ) {
       throw badRequest('请提供要更新的比赛阶段、开赛时间或直播网址')
     }
@@ -250,6 +264,8 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
           phase: input.phase ?? null,
           startedAt: input.startedAt ?? null,
           resetToScheduled: Boolean(input.resetToScheduled),
+          ...(input.finish ? { finish: true } : {}),
+          ...(hasScore ? { homeScore: input.homeScore, awayScore: input.awayScore } : {}),
           liveStreamUrl: input.liveStreamUrl === undefined ? '__OMIT__' : input.liveStreamUrl,
         }),
       )
@@ -316,7 +332,11 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
 
       const canManagePhase = clockStartPermission(fresh, match, now)
       if (
-        (input.phase !== undefined || input.startedAt !== undefined || input.resetToScheduled) &&
+        (input.phase !== undefined ||
+          input.startedAt !== undefined ||
+          input.resetToScheduled ||
+          input.finish ||
+          hasScore) &&
         !canManagePhase
       )
         throw failure(403, '比赛开始前30分钟内才能控制开赛或切换比赛阶段')
@@ -324,22 +344,51 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
       const nowDate = new Date(now)
       const data: Prisma.MatchUpdateInput = {}
       if (input.resetToScheduled) {
-        if (input.phase !== undefined || input.startedAt !== undefined) {
-          throw badRequest('取消开赛时不能同时设置比赛阶段或实际开赛时间')
-        }
         if (match.confirmedReportVersion !== null) {
-          throw failure(409, '比赛已有已确认赛果，不能恢复待开赛')
-        }
-        const autoStartsAt = match.scheduledStartAt
-          ? match.scheduledStartAt.getTime() + AUTO_START_GRACE_MS
-          : null
-        if (autoStartsAt !== null && now >= autoStartsAt) {
-          throw badRequest('已过计划开赛时间，请直接调整实际开赛时间，或联系赛事管理员调整排期')
+          const report = await tx.matchReportRevision.findUnique({
+            where: {
+              matchId_version: { matchId: match.id, version: match.confirmedReportVersion },
+            },
+            select: { fields: true },
+          })
+          if ((report?.fields as { _liveReport?: boolean } | null)?._liveReport !== true)
+            throw failure(409, '比赛已有正式赛果，不能恢复待开赛')
         }
         data.status = 'SCHEDULED'
         data.actualStartedAt = null
+        data.livePhase = MANUAL_START_HOLD
+        data.livePhaseChangedAt = nowDate
+      } else if (input.finish) {
+        const current = matchClockView(match, rules, now)
+        if (!current.startedAt) throw failure(409, '请先开始比赛')
+        data.status = 'FINISHED'
+        data.actualEndedAt = nowDate
         data.livePhase = null
         data.livePhaseChangedAt = null
+        data.liveStreamUrl = null
+      } else if (hasScore) {
+        if (!matchClockView(match, rules, now).startedAt)
+          throw failure(409, '请先开始比赛再设置比分')
+        const goals = await tx.matchEvent.groupBy({
+          by: ['teamId'],
+          where: {
+            matchId: match.id,
+            organizationId: session.organizationId,
+            description: '现场统计',
+            type: 'GOAL',
+          },
+          _count: { _all: true },
+        })
+        if (
+          goals.some(
+            (item) =>
+              item._count._all >
+              (item.teamId === match.homeTeamId ? input.homeScore! : input.awayScore!),
+          )
+        )
+          throw badRequest('比分不能少于已统计的进球，请先撤回误录的进球')
+        data.homeScore = input.homeScore!
+        data.awayScore = input.awayScore!
       } else {
         let nextActualStartedAt: Date | undefined
         if (input.startedAt !== undefined) {
@@ -359,7 +408,10 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
           if (match.status === 'SCHEDULED') {
             data.status = 'LIVE'
           }
-          if (!match.livePhase && input.phase === undefined) {
+          if (
+            (!match.livePhase || match.livePhase === MANUAL_START_HOLD) &&
+            input.phase === undefined
+          ) {
             data.livePhase = 'FIRST_HALF'
             data.livePhaseChangedAt = startedDate
           } else if (match.livePhase === 'FIRST_HALF' && input.phase === undefined) {
@@ -374,7 +426,8 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
             data.status = 'LIVE'
           }
           if (!match.actualStartedAt && !nextActualStartedAt) {
-            data.actualStartedAt = nowDate
+            const startedAt = matchClockView(match, rules, now).startedAt
+            data.actualStartedAt = startedAt ? new Date(startedAt) : nowDate
           }
         }
       }
@@ -409,13 +462,17 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
           source: 'MATCH_CLOCK',
           reason: input.resetToScheduled
             ? '取消误触开赛，恢复待开赛状态'
-            : input.phase !== undefined
-              ? `更新赛中阶段：${input.phase}`
-              : input.startedAt !== undefined
-                ? `调整实际开赛时间：${input.startedAt}`
-                : input.liveStreamUrl
-                  ? '更新比赛直播网址'
-                  : '关闭比赛直播链接',
+            : input.finish
+              ? '现场确认比赛结束'
+              : hasScore
+                ? '手动校正赛中比分'
+                : input.phase !== undefined
+                  ? `更新赛中阶段：${input.phase}`
+                  : input.startedAt !== undefined
+                    ? `调整实际开赛时间：${input.startedAt}`
+                    : input.liveStreamUrl
+                      ? '更新比赛直播网址'
+                      : '关闭比赛直播链接',
         },
       })
       const response = matchClockView(
@@ -498,6 +555,8 @@ export class MatchClockService implements OnModuleInit, OnModuleDestroy {
             scheduledStartAt: match.scheduledStartAt,
             actualStartedAt: match.actualStartedAt,
             actualEndedAt: match.actualEndedAt,
+            livePhase: match.livePhase,
+            livePhaseChangedAt: match.livePhaseChangedAt,
             ...(restoreScheduled && {
               scheduledStartAt: { equals: match.scheduledStartAt, gt: now },
               reportVersion: 0,

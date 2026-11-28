@@ -64,14 +64,19 @@ export type ReporterCatalogSource = {
 }
 
 export function selectOngoingReporterTournaments<T extends ReporterTournamentCandidate>(
-  catalog: { defaultTournamentId?: string | null; competitions: Array<{ id: string; cupName: string }> },
+  catalog: {
+    defaultTournamentId?: string | null
+    competitions: Array<{ id: string; cupName: string }>
+  },
   authorized: readonly T[],
 ): T[] {
   const active = authorized.filter((t) => t.status !== 'COMPLETED')
   const pool = active.length ? active : authorized
   if (!pool.length) return []
   const anchor = pool.find((t) => t.id === catalog.defaultTournamentId) ?? pool[0]!
-  const anchorCup = catalog.competitions.find((c) => c.id === anchor.competitionDefinitionId)?.cupName
+  const anchorCup = catalog.competitions.find(
+    (c) => c.id === anchor.competitionDefinitionId,
+  )?.cupName
   if (anchorCup) {
     const siblings = pool.filter(
       (t) =>
@@ -110,9 +115,6 @@ export function sortReporterMatches<T extends ReporterMatchState>(matches: T[]) 
     if (group) return group
     if (!a.scheduledStartAt) return b.scheduledStartAt ? 1 : 0
     if (!b.scheduledStartAt) return -1
-    return (
-      (Date.parse(a.scheduledStartAt) - Date.parse(b.scheduledStartAt)) *
-      (type === 'pending' || type === 'recorded' ? -1 : 1)
-    )
+    return Date.parse(b.scheduledStartAt) - Date.parse(a.scheduledStartAt)
   })
 }

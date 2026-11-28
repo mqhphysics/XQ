@@ -6,6 +6,7 @@ import {
   createGuideTechnicalWorkspace,
 } from '../../recording/guide/guide.logic'
 import { readSession } from '../product/session'
+import { nativeMatchReportChanged } from '../product/native-refresh.weapp'
 import {
   technicalApi,
   technicalState,
@@ -77,6 +78,7 @@ export function useTechnicalRecorder(matchId: string) {
       )
       if (!sameOwner()) return
       merge(response)
+      Taro.eventCenter.trigger(nativeMatchReportChanged)
       setError('')
       successful = true
       publish()
@@ -220,5 +222,14 @@ export function useTechnicalRecorder(matchId: string) {
       setError(issue instanceof Error ? issue.message : '恢复失败，本机记录仍保留')
     }
   }
-  return { workspace, error, busy, unsynced, append, sync, refresh, discardPending }
+  const flush = async () => {
+    if (guideMode) return
+    while (locked.current) await new Promise((resolve) => setTimeout(resolve, 80))
+    while (pending.current.length) {
+      const remaining = pending.current.length
+      await sync()
+      if (pending.current.length >= remaining) throw Error('技术统计尚未同步，请重试后再结束比赛')
+    }
+  }
+  return { workspace, error, busy, unsynced, append, sync, refresh, discardPending, flush }
 }

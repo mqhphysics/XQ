@@ -242,9 +242,27 @@ function NumericComboInput({
 type Draft = { baseVersion: number; fields: ReportFields; pending: WriteMatchReportDto | null }
 function initial(match: MatchExperienceResponse, ws: ReportWorkspace): ReportFields {
   const f = ws.latest?.fields
+  const liveGoals = match.events.filter((event) => event.description === '现场统计')
+  const sourceEvents = f ? liveGoals : match.events
+  const projected = sourceEvents
+    .filter((e) => e.type in labels)
+    .map((e) => ({
+      clientEventId: e.id,
+      kind: e.type as ReportEvent['kind'],
+      side: (e.team.id === match.homeTeam?.id ? 'HOME' : 'AWAY') as ReportEvent['side'],
+      minute: String(e.minute),
+      addedMinute: e.stoppageMinute === null ? '' : String(e.stoppageMinute),
+      playerId: e.player?.id || '',
+      relatedPlayerId: e.relatedPlayer?.id || '',
+    }))
+  const liveScoreKnown = !ws.latest || ws.latest.status === 'CONFIRMED'
+  const homeScore = ws.officialResult.homeScore ?? match.homeScore
+  const awayScore = ws.officialResult.awayScore ?? match.awayScore
   const fields: ReportFields = {
-    homeScore: f?.homeScore ?? (match.homeScore === null ? '' : String(match.homeScore)),
-    awayScore: f?.awayScore ?? (match.awayScore === null ? '' : String(match.awayScore)),
+    homeScore:
+      liveScoreKnown && homeScore !== null ? String(homeScore) : (f?.homeScore ?? ''),
+    awayScore:
+      liveScoreKnown && awayScore !== null ? String(awayScore) : (f?.awayScore ?? ''),
     homePenaltyScore:
       f?.homePenaltyScore ??
       (match.homePenaltyScore === null ? '' : String(match.homePenaltyScore)),
@@ -253,19 +271,12 @@ function initial(match: MatchExperienceResponse, ws: ReportWorkspace): ReportFie
       (match.awayPenaltyScore === null ? '' : String(match.awayPenaltyScore)),
     outcome: f?.outcome || 'FINISHED',
     notes: f?.notes || '',
-    events: f
-      ? f.events.map((e) => ({ ...e }))
-      : match.events
-          .filter((e) => e.type in labels)
-          .map((e) => ({
-            clientEventId: e.id,
-            kind: e.type as ReportEvent['kind'],
-            side: e.team.id === match.homeTeam?.id ? 'HOME' : 'AWAY',
-            minute: String(e.minute),
-            addedMinute: e.stoppageMinute === null ? '' : String(e.stoppageMinute),
-            playerId: e.player?.id || '',
-            relatedPlayerId: e.relatedPlayer?.id || '',
-          })),
+    events: [
+      ...projected,
+      ...(f?.events.filter(
+        (event) => !projected.some((row) => row.clientEventId === event.clientEventId),
+      ) ?? []),
+    ],
   }
   return resizeGoals(
     resizeGoals(fields, 'HOME', fields.homeScore, reportId),
@@ -565,13 +576,15 @@ export function NativeMatchReportDialog({
       </Button>
     ) : (
       <View className="native-report-page__footer-actions">
-        <Button
-          className="native-button"
-          disabled={busy || workspace?.officialResult.status === 'FINISHED'}
-          onClick={() => void save('SAVE_LIVE')}
-        >
-          比赛中 · 暂存信息
-        </Button>
+        {workspace?.officialResult.status !== 'FINISHED' && (
+          <Button
+            className="native-button"
+            disabled={busy || workspace?.officialResult.status === 'FINISHED'}
+            onClick={() => void save('SAVE_LIVE')}
+          >
+            比赛中 · 暂存信息
+          </Button>
+        )}
         <Button
           className="native-button native-button--primary"
           disabled={busy}
@@ -741,7 +754,9 @@ export function NativeMatchReportDialog({
                           const team = side === 'HOME' ? workspace.homeTeam : workspace.awayTeam
                           const takerOptions = [
                             '未选球员',
-                            ...team.players.map((p) => `${p.shirtNumber || '—'} · ${p.displayName}`),
+                            ...team.players.map(
+                              (p) => `${p.shirtNumber || '—'} · ${p.displayName}`,
+                            ),
                           ]
                           return (
                             <View className="native-report-shootout__row" key={side}>
@@ -1001,8 +1016,7 @@ export function NativeMatchReportDialog({
                     const id = players[Number(e.detail.value) - 1]?.id || ''
                     patch(event, {
                       playerId: id,
-                      relatedPlayerId:
-                        event.relatedPlayerId === id ? '' : event.relatedPlayerId,
+                      relatedPlayerId: event.relatedPlayerId === id ? '' : event.relatedPlayerId,
                     })
                   }}
                 >
@@ -1022,9 +1036,7 @@ export function NativeMatchReportDialog({
                   <Picker
                     range={[
                       event.kind === 'GOAL' ? '助攻（选填）' : '选择换上球员',
-                      ...relatedPlayers.map(
-                        (p) => `${p.shirtNumber || '—'} · ${p.displayName}`,
-                      ),
+                      ...relatedPlayers.map((p) => `${p.shirtNumber || '—'} · ${p.displayName}`),
                     ]}
                     value={Math.max(
                       0,
@@ -1039,8 +1051,7 @@ export function NativeMatchReportDialog({
                   >
                     <View className="native-select">
                       <Text>
-                        {relatedPlayers.find((p) => p.id === event.relatedPlayerId)
-                          ?.displayName ||
+                        {relatedPlayers.find((p) => p.id === event.relatedPlayerId)?.displayName ||
                           (event.kind === 'GOAL' ? '助攻（选填）' : '选择换上球员')}
                       </Text>
                       <View className="native-select__chevron" />

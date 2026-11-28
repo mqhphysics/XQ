@@ -302,15 +302,32 @@ export default function NativeTeamScreen({
                     ],
                     ['队长', data.team.captainName || '未登记'],
                     ['教练', data.team.coachName || '未登记'],
-                    ['小组', data.team.groupName || '未分组'],
                   ]}
                 />
                 <Text className="native-profile-section-title">球队简介</Text>
                 <Text className="native-profile-copy">
                   {data.team.description || '暂无球队简介'}
                 </Text>
-                <Text className="native-profile-section-title">人员变动</Text>
-                <Text className="native-profile-copy">暂无已登记的公开人员变动记录</Text>
+                {!!data.teamHistory?.length && (
+                  <>
+                    <Text className="native-profile-section-title">参赛沿革</Text>
+                    <View className="native-team-history">
+                      {data.teamHistory.map((item) => (
+                        <View
+                          key={item.tournamentId + item.teamId}
+                          className="native-team-history__item"
+                        >
+                          <Text>{item.tournamentName}</Text>
+                          <Text>
+                            {item.colleges.length
+                              ? `${item.teamName} · ${item.colleges.join('、')}`
+                              : `${item.teamName} · 独立参赛`}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </>
+                )}
                 {Boolean(data.honors?.length) && (
                   <>
                     <Text className="native-profile-section-title">荣誉记录</Text>
@@ -402,7 +419,9 @@ function TeamActions({
   const [prefs, setPrefs] = useState<TeamPreferencesResponse | null>(
       () =>
         initialPrefs ??
-        (readSession() ? peekNativeProduct<TeamPreferencesResponse>('/me/team-preferences') || null : null),
+        (readSession()
+          ? peekNativeProduct<TeamPreferencesResponse>('/me/team-preferences') || null
+          : null),
     ),
     [relation, setRelation] = useState<TeamRelationshipResponse | null>(null)
   const [busy, setBusy] = useState(false),

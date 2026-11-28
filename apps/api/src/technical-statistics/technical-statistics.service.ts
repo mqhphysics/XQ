@@ -19,6 +19,7 @@ import { MatchReportService } from '../match-report/match-report.service'
 import { reportingWindow } from '../match-report/reporting-window'
 import { confirmedMatchLineup } from '../experience/confirmed-match-lineup'
 import { playerAvatar } from '../media/player-avatar'
+import { matchClockView } from '../schedule/match-clock.logic'
 import type {
   RecordTechnicalStatisticsDto,
   TechnicalOperationDto,
@@ -205,6 +206,7 @@ export class TechnicalStatisticsService {
       !match.awayTeamId
     )
       throw failure(403, '当前比赛尚不能记录技术统计')
+    return match
   }
   private clockNow() {
     return Date.now()
@@ -289,7 +291,7 @@ export class TechnicalStatisticsService {
     return this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM matches WHERE id=${workspace.matchId}::uuid AND organization_id=${session.organizationId}::uuid FOR UPDATE`
-        await this.permission(tx, session, workspace.matchId)
+        const match = await this.permission(tx, session, workspace.matchId)
         const where = {
           organizationId_matchId_recorderUserId: {
             organizationId: session.organizationId,
@@ -360,6 +362,65 @@ export class TechnicalStatisticsService {
             operations: combined as unknown as Prisma.InputJsonValue,
           },
         })
+        if (match.status === 'LIVE' && !match.actualEndedAt) {
+          const rules = workspace.ruleVersionId
+            ? await tx.competitionRuleVersion.findUnique({
+                where: { id: workspace.ruleVersionId },
+                select: { rules: true },
+              })
+            : null
+          const now = this.clockNow()
+          for (const operation of append) {
+            const shot = operation.kind === 'GOAL' ? known.get(operation.shotId) : operation
+            if (operation.kind === 'UNDO') {
+              const event = await tx.matchEvent.findFirst({
+                where: {
+                  id: operation.targetId,
+                  matchId: match.id,
+                  organizationId: session.organizationId,
+                  description: '现场统计',
+                  type: 'GOAL',
+                },
+              })
+              if (!event) continue
+              await tx.matchEvent.delete({ where: { id: event.id } })
+              if (event.teamId === match.homeTeamId)
+                match.homeScore = Math.max(0, (match.homeScore ?? 0) - 1)
+              else match.awayScore = Math.max(0, (match.awayScore ?? 0) - 1)
+            } else if (
+              shot?.kind === 'COUNT' &&
+              shot.metric === 'SHOT' &&
+              (operation.kind === 'GOAL' || shot.outcome === 'GOAL')
+            ) {
+              const occurred = Math.min(now, Date.parse(shot.occurredAt))
+              const clock = matchClockView(match, rules?.rules, occurred)
+              if (
+                !clock.startedAt ||
+                Date.parse(clock.startedAt) > occurred ||
+                !['FIRST_HALF', 'SECOND_HALF'].includes(clock.phase)
+              )
+                continue
+              await tx.matchEvent.create({
+                data: {
+                  id: operation.id,
+                  organizationId: session.organizationId,
+                  matchId: match.id,
+                  teamId: shot.teamId,
+                  playerId: shot.playerId,
+                  type: 'GOAL',
+                  minute: Math.min(120, Math.max(1, Math.ceil(clock.elapsedSeconds / 60))),
+                  description: '现场统计',
+                },
+              })
+              if (shot.teamId === match.homeTeamId) match.homeScore = (match.homeScore ?? 0) + 1
+              else match.awayScore = (match.awayScore ?? 0) + 1
+            } else continue
+            await tx.match.update({
+              where: { id: match.id },
+              data: { homeScore: match.homeScore ?? 0, awayScore: match.awayScore ?? 0 },
+            })
+          }
+        }
         await tx.auditLog.create({
           data: {
             organizationId: session.organizationId,

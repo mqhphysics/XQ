@@ -1,12 +1,14 @@
 import { Button, Input, Picker, Text, View } from '@tarojs/components'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { useDidHide, useDidShow } from '@tarojs/taro'
+import Taro, { useDidHide, useDidShow } from '@tarojs/taro'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeDetailActiveContext } from '../native-navigation/detail-context.weapp'
 import { productConfigRepository } from '../product-config/product-config.repository'
 import { canReportMatch } from '../identity/entry-scope'
 import { openOfficialAppeal } from '../messages/official-appeal.weapp'
 import { useNativeCurrentUser } from '../product/current-user.weapp'
+import { NativeMatchClock } from '../readonly-match/clock.weapp'
+import { nativeRecordingFinished } from './recording-events.weapp'
 import { NativeMatchReportDialog } from '../match-report/editor.weapp'
 import { openNativeTechnical } from '../native-navigation/index.weapp'
 import { request } from '../product/product.repository'
@@ -79,12 +81,31 @@ export function NativeTechnicalEntry({
     techReason: '',
   }))
   const [checkingInfo, setCheckingInfo] = useState(false)
-  const [checkingTech, setCheckingTech] = useState(false)
+  const [clockRequest, setClockRequest] = useState(0)
   const [reportOpen, setReportOpen] = useState(false)
   const [lockModal, setLockModal] = useState<{ title: string; reason: string } | null>(null)
   const pendingInfoTap = useRef(false)
-  const pendingTechTap = useRef(false)
   const usedAutoOpen = useRef(false)
+  const [finishedHere, setFinishedHere] = useState(false)
+  const finished = finishedHere || match?.status === 'FINISHED' || match?.status === 'CONFIRMED'
+  const enter = (next: EntryPermState) => {
+    if (!finished && (next.infoAllowed || next.techAllowed)) setClockRequest((n) => n + 1)
+    else if (next.infoAllowed) setReportOpen(true)
+    else setLockModal({ title: '录入暂不可用', reason: next.infoReason })
+  }
+  const handoff = () => {
+    setFinishedHere(true)
+    setReportOpen(true)
+  }
+  useEffect(() => {
+    const finish = (id: string) => {
+      if (id === matchId) handoff()
+    }
+    Taro.eventCenter.on(nativeRecordingFinished, finish)
+    return () => {
+      Taro.eventCenter.off(nativeRecordingFinished, finish)
+    }
+  }, [matchId])
   const modalOpenRef = useRef(false)
   modalOpenRef.current = Boolean(reportOpen || lockModal)
   const active = useContext(NativeDetailActiveContext)
@@ -97,9 +118,9 @@ export function NativeTechnicalEntry({
   useEffect(() => {
     if (autoOpenReport && !usedAutoOpen.current && entry.phase === 'ready' && entry.infoAllowed) {
       usedAutoOpen.current = true
-      setReportOpen(true)
+      enter(entry)
     }
-  }, [autoOpenReport, entry.phase, entry.infoAllowed])
+  }, [autoOpenReport, entry.phase, entry.infoAllowed, finished])
   useEffect(() => {
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -117,22 +138,7 @@ export function NativeTechnicalEntry({
       if (pendingInfoTap.current) {
         pendingInfoTap.current = false
         setCheckingInfo(false)
-        if (next.infoAllowed) setReportOpen(true)
-        else
-          setLockModal({
-            title: '信息录入暂不可用',
-            reason: next.infoReason || '本场信息录入已锁定，暂无法直接编辑。如需协助请联系官方。',
-          })
-      }
-      if (pendingTechTap.current) {
-        pendingTechTap.current = false
-        setCheckingTech(false)
-        if (next.techAllowed) void openNativeTechnical(matchId)
-        else
-          setLockModal({
-            title: '技术统计暂不可用',
-            reason: next.techReason || '当前尚未开放或已被锁定，如需协助请联系官方。',
-          })
+        enter(next)
       }
     }
     const refresh = async () => {
@@ -167,7 +173,9 @@ export function NativeTechnicalEntry({
         const administrator = workspace.permissions.isAdministrator
         const infoAllowed =
           administrator ||
-          Boolean(workspace.inline.canStart || (workspace.inline.editor && workspace.inline.completed))
+          Boolean(
+            workspace.inline.canStart || (workspace.inline.editor && workspace.inline.completed),
+          )
         const infoReason = infoAllowed
           ? ''
           : workspace.inline?.changeRequested
@@ -216,17 +224,15 @@ export function NativeTechnicalEntry({
     return () => {
       alive = false
       pendingInfoTap.current = false
-      pendingTechTap.current = false
       setCheckingInfo(false)
-      setCheckingTech(false)
       if (timer) clearTimeout(timer)
     }
   }, [user?.id, user?.organizationId, hasRecorderRole, matchId, tournamentId, shown, active, match])
 
   const showTools = Boolean(user) && (hasRecorderRole || entry.hasScope)
   if (!showTools) return null
-  const infoLocked = entry.phase !== 'loading' && !entry.infoAllowed
-  const techLocked = entry.phase !== 'loading' && !entry.techAllowed
+  const infoLocked =
+    entry.phase !== 'loading' && !entry.infoAllowed && (finished || !entry.techAllowed)
 
   return (
     <>
@@ -240,48 +246,26 @@ export function NativeTechnicalEntry({
               setCheckingInfo(true)
               return
             }
-            if (entry.infoAllowed) {
-              setReportOpen(true)
-              return
-            }
-            setLockModal({
-              title: '信息录入暂不可用',
-              reason: entry.infoReason || '本场信息录入已锁定，暂无法直接编辑。如需协助请联系官方。',
-            })
+            enter(entry)
           }}
         >
           <View className="native-recording-tool__pen" aria-hidden />
-          <Text>录入信息</Text>
-        </Button>
-        <Button
-          className={`native-recording-tool${techLocked ? ' is-locked' : ''}`}
-          loading={checkingTech}
-          onClick={() => {
-            if (entry.phase === 'loading') {
-              pendingTechTap.current = true
-              setCheckingTech(true)
-              return
-            }
-            if (entry.techAllowed) {
-              void openNativeTechnical(matchId)
-              return
-            }
-            setLockModal({
-              title: '技术统计暂不可用',
-              reason: entry.techReason || '当前尚未开放或已被锁定，如有疑问请申诉联系官方。',
-            })
-          }}
-        >
-          <View className="native-recording-tool__stats" aria-hidden />
-          <Text>技术统计</Text>
+          <Text>{finished ? '录入赛果' : '比赛录入'}</Text>
         </Button>
       </View>
-      {reportOpen && (
-        <NativeMatchReportDialog
+      {!finished && (
+        <NativeMatchClock
           matchId={matchId}
-          match={match}
-          onClose={() => setReportOpen(false)}
+          initial={match?.clock}
+          allowStart
+          allowLiveControls
+          openRequest={clockRequest}
+          onOpenTechnical={entry.techAllowed ? () => void openNativeTechnical(matchId) : undefined}
+          onFinished={handoff}
         />
+      )}
+      {reportOpen && (
+        <NativeMatchReportDialog matchId={matchId} onClose={() => setReportOpen(false)} />
       )}
       {lockModal && (
         <NativeDialog
@@ -362,7 +346,7 @@ export function NativeReporterMatches({
         const ongoing = selectOngoingReporterTournaments(data, tournaments)
         const hasCombined = ongoing.length > 1
         const pickerList = hasCombined
-          ? [{ id: COMBINED_ONGOING_TOURNAMENT_ID, name: '进行中赛事（男足+女足）' }, ...tournaments]
+          ? [{ id: COMBINED_ONGOING_TOURNAMENT_ID, name: '进行中' }, ...tournaments]
           : tournaments
         setCaps(capabilities)
         setOngoingTournaments(ongoing)
@@ -390,11 +374,14 @@ export function NativeReporterMatches({
     setMatches([])
     setExpanded(false)
     const isCombined = selected === COMBINED_ONGOING_TOURNAMENT_ID
-    const targets = isCombined
-      ? ongoingTournaments
-      : catalog.filter((t) => t.id === selected)
+    const targets = isCombined ? ongoingTournaments : catalog.filter((t) => t.id === selected)
     const cupCount = new Set(
-      targets.map((t) => t.name.split('·')[0]!.replace(/（[男女]足）$/, '').trim()),
+      targets.map((t) =>
+        t.name
+          .split('·')[0]!
+          .replace(/（[男女]足）$/, '')
+          .trim(),
+      ),
     ).size
     const loadOneTournament = async (target: { id: string; name: string }) => {
       const [data, overview] = await Promise.all([

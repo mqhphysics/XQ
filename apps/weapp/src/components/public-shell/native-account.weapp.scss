@@ -227,18 +227,22 @@
   inset: 0;
   padding: 16px 20px;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  align-items: center;
+  gap: 16px;
   font-size: 29px;
   font-weight: 700;
 }
-.native-account-role-cover__copy > text + text {
+.native-account-role-cover__name {
+  min-width: 0;
+}
+.native-account-role-cover__name > text + text {
   margin-top: 4px;
   font-size: 25px;
   font-weight: 400;
   color: #6c8069;
 }
-.native-account-role-cover__copy > text:first-child {
+.native-account-role-cover__name > text:first-child {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

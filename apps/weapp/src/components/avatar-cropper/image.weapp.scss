@@ -92,21 +92,10 @@
   background: #20392e;
   flex: none;
 }
-.native-image-cropper__wxs-host {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-}
-.native-image-cropper__wxs-target {
+.native-image-cropper__photo {
   position: absolute;
+  pointer-events: none;
   transform-origin: center center;
-  will-change: transform;
-}
-.native-image-cropper__movable-img {
-  display: block;
-  width: 100%;
-  height: 100%;
 }
 .native-image-cropper__guides {
   position: absolute;

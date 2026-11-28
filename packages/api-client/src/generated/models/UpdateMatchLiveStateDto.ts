@@ -7,5 +7,8 @@ export type UpdateMatchLiveStateDto = {
     phase?: 'FIRST_HALF' | 'HALF_TIME' | 'SECOND_HALF' | 'PENALTY_SHOOTOUT';
     startedAt?: string;
     resetToScheduled?: boolean;
+    finish?: boolean;
+    homeScore?: number;
+    awayScore?: number;
     liveStreamUrl?: string | null;
 };

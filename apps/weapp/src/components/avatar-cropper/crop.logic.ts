@@ -59,7 +59,7 @@ export function cropViewportMetrics(
 ): CropViewportMetrics {
   const safeFrameWidth = Math.max(1, frameWidth)
   const safeRatio = Math.max(0.1, ratio)
-  const frameHeight = Math.max(1, Math.round(safeFrameWidth / safeRatio))
+  const frameHeight = Math.max(1, safeFrameWidth / safeRatio)
   const safeZoom = Math.max(1, zoom)
   const rad = (rotation * Math.PI) / 180
   const cos = Math.cos(rad)
@@ -89,10 +89,7 @@ export function cropViewportMetrics(
     safeFrameWidth,
     Math.round((safeFrameWidth + 2 * halfSpanX) * 100) / 100,
   )
-  const displayHeight = Math.max(
-    frameHeight,
-    Math.round((frameHeight + 2 * halfSpanY) * 100) / 100,
-  )
+  const displayHeight = Math.max(frameHeight, Math.round((frameHeight + 2 * halfSpanY) * 100) / 100)
   return {
     frameWidth: safeFrameWidth,
     frameHeight,

@@ -6,6 +6,11 @@ export interface ChangelogEntry {
 
 export const APP_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.9.15',
+    date: '2026-11-28',
+    highlights: ['合并比赛录入入口，支持现场控制赛况、比分与进球，修复背景裁剪和详情页滚动，增加球队参赛沿革。'],
+  },
+  {
     version: '0.9.14',
     date: '2026-11-27',
     highlights: [

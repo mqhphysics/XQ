@@ -13,7 +13,7 @@ import { Prisma, type MatchReportRevision } from '../generated/prisma/client'
 import { parseResultsRules } from '../results/parse-rules'
 import { ResultsService } from '../results/results.service'
 import { reportingWindow } from './reporting-window'
-import { AUTO_START_GRACE_MS } from '../schedule/match-clock.logic'
+import { AUTO_START_GRACE_MS, MANUAL_START_HOLD } from '../schedule/match-clock.logic'
 import { recordingComplete, recordingScore } from '@xiaoqiu/contracts'
 import type {
   ReportFieldsDto,
@@ -401,7 +401,8 @@ export class MatchReportService {
           const timing = await this.reporterTiming(tx, match, initialContext.rule?.rules)
           const clockStarted =
             !!match.actualStartedAt ||
-            (!!match.scheduledStartAt &&
+            (match.livePhase !== MANUAL_START_HOLD &&
+              !!match.scheduledStartAt &&
               this.clockNow() >= match.scheduledStartAt.getTime() + AUTO_START_GRACE_MS)
           const alreadyEnded = match.status === 'FINISHED' || !!match.actualEndedAt
           if (!privilege.administrator && !timing) throw forbidden('请先设置比赛开赛时间')
@@ -586,7 +587,8 @@ export class MatchReportService {
           const fields = reviewing ? parseFields(previous!.fields) : body.fields!
           const finalScore =
             confirmScore ||
-            (body.action === 'SAVE_SCORE' && (match.status === 'FINISHED' || privilege.administrator)) ||
+            (body.action === 'SAVE_SCORE' &&
+              (match.status === 'FINISHED' || privilege.administrator)) ||
             officialScoreSaved
           if (
             !privilege.administrator &&
@@ -790,12 +792,33 @@ export class MatchReportService {
                       }[fields.outcome],
               },
             })
+            const retained = liveReport
+              ? await tx.matchEvent.findMany({
+                  where: {
+                    organizationId: session.organizationId,
+                    matchId: match.id,
+                    description: '现场统计',
+                    type: 'GOAL',
+                  },
+                  select: { id: true },
+                })
+              : []
+            const retainedIds = retained.map((event) => event.id)
             await tx.matchEvent.deleteMany({
-              where: { organizationId: session.organizationId, matchId: match.id },
+              where: {
+                organizationId: session.organizationId,
+                matchId: match.id,
+                id: { notIn: retainedIds },
+              },
             })
-            if (!abandoned && projectedEvents.length)
+            const eventsToWrite = retainedIds.length
+              ? projectReportEvents(
+                  fields.events.filter((event) => !retainedIds.includes(event.clientEventId)),
+                )
+              : projectedEvents
+            if (!abandoned && eventsToWrite.length)
               await tx.matchEvent.createMany({
-                data: projectedEvents.map(({ side, ...event }) => ({
+                data: eventsToWrite.map(({ side, ...event }) => ({
                   ...event,
                   organizationId: session.organizationId,
                   matchId: match.id,

@@ -4,11 +4,14 @@ import {
   IsBoolean,
   IsIn,
   IsISO8601,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
+  Min,
   ValidateIf,
 } from 'class-validator'
 
@@ -41,6 +44,25 @@ export class UpdateMatchLiveStateDto {
   @IsOptional()
   @IsBoolean()
   resetToScheduled?: boolean
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  finish?: boolean
+
+  @ApiPropertyOptional()
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(99)
+  homeScore?: number
+
+  @ApiPropertyOptional()
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(99)
+  awayScore?: number
 
   @ApiPropertyOptional({ type: String, nullable: true, maxLength: 500 })
   @Transform(({ value }) => {

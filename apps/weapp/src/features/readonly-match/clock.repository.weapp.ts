@@ -18,6 +18,9 @@ export const matchClockRepository = {
       phase?: MatchLivePhase
       startedAt?: string
       resetToScheduled?: boolean
+      finish?: boolean
+      homeScore?: number
+      awayScore?: number
       liveStreamUrl?: string | null
     },
   ) =>

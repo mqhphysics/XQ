@@ -26,6 +26,7 @@ import type {
 import type { DesktopAccountProps } from './desktop-account'
 import './native-account.weapp.scss'
 import { NativeWebsiteLink } from '../native-ui/website-link.weapp'
+import { NativePlayerFace } from '../native-ui/player-face.weapp'
 import { useNativeBackLayer } from '../../features/native-navigation/leave-guard.weapp'
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
@@ -307,11 +308,23 @@ export function DesktopAccount({
                           fallback={playerBackgroundUrl(null)}
                         />
                         <View className="native-account-role-cover__copy">
-                          <Text>球员 · {player.team?.name ?? '暂无所属球队'}</Text>
-                          <Text>
-                            {positionLabel(player.position)}
-                            {player.shirtNumber ? ` · ${player.shirtNumber}号` : ''}
-                          </Text>
+                          <NativePlayerFace
+                            playerId={player.id}
+                            name={player.displayName}
+                            avatarUrl={player.avatarUrl}
+                            portraitUrl={player.portraitUrl}
+                            preferProvided
+                            loadPortrait
+                          />
+                          <View className="native-account-role-cover__name">
+                            <Text>
+                              {player.displayName} · {player.team?.name ?? '球员'}
+                            </Text>
+                            <Text>
+                              {positionLabel(player.position)}
+                              {player.shirtNumber ? ` · ${player.shirtNumber}号` : ''}
+                            </Text>
+                          </View>
                         </View>
                       </View>
                       <View className="native-account-player-stats">

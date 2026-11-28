@@ -102,9 +102,10 @@ export function NativeMyIdentities({
               <NativePlayerFace
                 playerId={user.linkedPlayer.id}
                 tournamentId={tournamentId}
-                avatarUrl={identityPlayer?.avatarUrl ?? null}
+                avatarUrl={identityPlayer?.avatarUrl ?? user.linkedPlayer.avatarUrl ?? null}
                 portraitUrl={identityPlayer?.portraitUrl ?? null}
                 preferProvided
+                loadPortrait
                 useSessionAvatar={false}
                 name={identityPlayer?.displayName || user.linkedPlayer.displayName}
                 large
@@ -586,10 +587,7 @@ function NativeReporterQuality() {
           <Button className="native-button" onClick={() => setRules(!rules)}>
             评分说明
           </Button>
-          <Button
-            className="native-button"
-            onClick={() => void openNativeReporterGuide()}
-          >
+          <Button className="native-button" onClick={() => void openNativeReporterGuide()}>
             信息录入引导
           </Button>
           {rules && (

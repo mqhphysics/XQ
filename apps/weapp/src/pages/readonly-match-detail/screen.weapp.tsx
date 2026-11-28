@@ -271,7 +271,9 @@ export function NativeMatchContent({
             )}
           </Text>
           <View className="native-match-meta__status-wrap">
-            <View className={`native-match__status-pill native-match__status-pill--${statusBadge.tone}`}>
+            <View
+              className={`native-match__status-pill native-match__status-pill--${statusBadge.tone}`}
+            >
               {statusBadge.blinking && <View className="native-live-dot" />}
               <Text>{statusBadge.label}</Text>
             </View>
@@ -279,7 +281,11 @@ export function NativeMatchContent({
           <Text className="native-match-meta__venue">{match.venue?.name || '场地待定'}</Text>
         </View>
         <View className="native-match-scoreboard">
-          <TeamSide team={match.homeTeam} tournamentId={match.tournamentId} interactive={!guideMode} />
+          <TeamSide
+            team={match.homeTeam}
+            tournamentId={match.tournamentId}
+            interactive={!guideMode}
+          />
           <View className="native-match-result">
             <Text>
               {scored
@@ -298,14 +304,18 @@ export function NativeMatchContent({
               </Text>
             )}
           </View>
-          <TeamSide team={match.awayTeam} tournamentId={match.tournamentId} interactive={!guideMode} />
+          <TeamSide
+            team={match.awayTeam}
+            tournamentId={match.tournamentId}
+            interactive={!guideMode}
+          />
         </View>
         <Text className="native-match-kickoff">{knockoutMatchTime(match.scheduledStartAt)}</Text>
         <NativeMatchClock
           matchId={match.id}
           initial={match.clock}
-          allowStart={guideMode || Boolean(readSession())}
-          allowLiveControls={guideMode || Boolean(readSession())}
+          allowStart={guideMode}
+          allowLiveControls={guideMode}
           controlButtonId={guide?.clockButtonId}
           onDialogOpenChange={guide?.onClockDialogChange}
           guideHandlers={guide?.clockHandlers}
@@ -321,7 +331,8 @@ export function NativeMatchContent({
             if (
               !guideMode &&
               ((match.status === 'SCHEDULED' && running) ||
-                (match.status === 'LIVE' && (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
+                (match.status === 'LIVE' &&
+                  (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
             )
               void onRefresh()
           }}
@@ -725,13 +736,17 @@ function NativeRatings({
     setBody('')
     if (!guideMode) clearNativeDraft(scope)
   }
-  useNativeLeaveProtection(!guideMode && commentsEnabled && Boolean(body.trim()), busy, clearBody, true)
+  useNativeLeaveProtection(
+    !guideMode && commentsEnabled && Boolean(body.trim()),
+    busy,
+    clearBody,
+    true,
+  )
   const applyLocalReview = (stars: number | undefined, commentBody: string | null) => {
     const prev = match.reviews
     const nextStars = stars && !saved ? stars : undefined
     const nextCount = nextStars ? prev.ratingCount + 1 : prev.ratingCount
-    const prevTotal =
-      prev.averageRating !== null ? prev.averageRating * prev.ratingCount : 0
+    const prevTotal = prev.averageRating !== null ? prev.averageRating * prev.ratingCount : 0
     const nextAverage = nextStars
       ? Math.round(((prevTotal + nextStars) / nextCount) * 10) / 10
       : prev.averageRating
@@ -771,9 +786,7 @@ function NativeRatings({
           rating: n,
           count: counts.get(n) || 0,
         })),
-        viewerReview: nextStars
-          ? { rating: nextStars, body: commentBody }
-          : prev.viewerReview,
+        viewerReview: nextStars ? { rating: nextStars, body: commentBody } : prev.viewerReview,
         comments: nextComments,
       },
     })

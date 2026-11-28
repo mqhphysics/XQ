@@ -50,6 +50,7 @@ export function NativeEntitySchedule<T extends MatchSummary>({
   active,
   wide = false,
   compact = false,
+  viewportHeight,
   emptyText = '暂无赛程',
   perspectiveTeamIds = [],
   renderMeta,
@@ -59,6 +60,7 @@ export function NativeEntitySchedule<T extends MatchSummary>({
   active: boolean
   wide?: boolean
   compact?: boolean
+  viewportHeight?: number
   emptyText?: string
   perspectiveTeamIds?: readonly string[] | undefined
   renderMeta?: ((match: T) => EntityScheduleRowMeta) | undefined
@@ -76,11 +78,8 @@ export function NativeEntitySchedule<T extends MatchSummary>({
     [matches, today],
   )
 
-  const totalMatches = useMemo(
-    () => groups.reduce((sum, g) => sum + g.matches.length, 0),
-    [groups],
-  )
-  const scrollable = totalMatches > 4 || groups.length > 1
+  const totalMatches = useMemo(() => groups.reduce((sum, g) => sum + g.matches.length, 0), [groups])
+  const scrollable = !!viewportHeight || totalMatches > 4 || groups.length > 1
   const needsScrollAnchor = scrollable && focusMonthIndex > 0
 
   const [scrollHeight, setScrollHeight] = useState(0)
@@ -95,9 +94,7 @@ export function NativeEntitySchedule<T extends MatchSummary>({
     const winH = win?.windowHeight || 720
     const unit = wide ? 0.5 : winW / 750
     const headerH = nativeHeaderMetrics().height
-    const estimatedTop = Math.round(
-      headerH + (compact ? 380 * unit : 44 + 410 * unit),
-    )
+    const estimatedTop = Math.round(headerH + (compact ? 380 * unit : 44 + 410 * unit))
     const maxBottom = compact
       ? winH - Math.round(136 * unit) - 12
       : (win?.safeArea?.bottom || winH) - 16
@@ -106,7 +103,8 @@ export function NativeEntitySchedule<T extends MatchSummary>({
       groups
         .slice(0, Math.max(0, focusMonthIndex))
         .reduce(
-          (sum, g) => sum + DESIGN_MONTH_HEADER_HEIGHT + g.matches.length * DESIGN_ENTITY_ROW_HEIGHT,
+          (sum, g) =>
+            sum + DESIGN_MONTH_HEADER_HEIGHT + g.matches.length * DESIGN_ENTITY_ROW_HEIGHT,
           0,
         ) * unit,
     )
@@ -114,7 +112,8 @@ export function NativeEntitySchedule<T extends MatchSummary>({
       groups
         .slice(Math.max(0, focusMonthIndex))
         .reduce(
-          (sum, g) => sum + DESIGN_MONTH_HEADER_HEIGHT + g.matches.length * DESIGN_ENTITY_ROW_HEIGHT,
+          (sum, g) =>
+            sum + DESIGN_MONTH_HEADER_HEIGHT + g.matches.length * DESIGN_ENTITY_ROW_HEIGHT,
           0,
         ) * unit,
     )
@@ -173,12 +172,11 @@ export function NativeEntitySchedule<T extends MatchSummary>({
           const usableBottom =
             compact && bottom > resolvedTop + 120 ? bottom - 12 : layoutMetrics.maxBottom
           const measured =
-            resolvedTop > 40 ? Math.floor(usableBottom - resolvedTop) : layoutMetrics.maxScrollHeight
-          const computed = Math.max(
-            260,
-            Math.min(measured, layoutMetrics.maxScrollHeight + 48),
-          )
-          const clamped = wide ? Math.min(540, computed) : computed
+            resolvedTop > 40
+              ? Math.floor(usableBottom - resolvedTop)
+              : layoutMetrics.maxScrollHeight
+          const computed = Math.max(260, Math.min(measured, layoutMetrics.maxScrollHeight + 48))
+          const clamped = viewportHeight || (wide ? Math.min(540, computed) : computed)
           setScrollHeight(clamped)
           Taro.nextTick(() => {
             measureNativeContent()
@@ -190,10 +188,21 @@ export function NativeEntitySchedule<T extends MatchSummary>({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [scrollable, canAnchor, initialFocusMonth, entityKey, scrollId, wide, compact, layoutMetrics])
+  }, [
+    scrollable,
+    canAnchor,
+    initialFocusMonth,
+    entityKey,
+    scrollId,
+    wide,
+    compact,
+    layoutMetrics,
+    viewportHeight,
+  ])
 
   useEffect(() => {
-    if (!scrollable || !scrollHeight || !needsScrollAnchor || !canAnchor || !initialFocusMonth) return
+    if (!scrollable || !scrollHeight || !needsScrollAnchor || !canAnchor || !initialFocusMonth)
+      return
     const anchorDomId = `${scrollId}-month-${initialFocusMonth}`
     const signature = `${entityKey}:${anchorDomId}`
     if (initializedKey.current === signature) return
@@ -321,7 +330,9 @@ export function NativeEntitySchedule<T extends MatchSummary>({
                       <EntityCrest team={match.homeTeam} />
                     </View>
                     <View className="native-entity-row__center">
-                      <View className={`native-entity-row__pill native-entity-row__pill--${pill.tone}`}>
+                      <View
+                        className={`native-entity-row__pill native-entity-row__pill--${pill.tone}`}
+                      >
                         <Text>{pill.label}</Text>
                       </View>
                       {pill.penaltyText ? (
@@ -358,7 +369,7 @@ export function NativeEntitySchedule<T extends MatchSummary>({
       scrollTop={scrollTopValue}
       scrollIntoView={scrollTarget}
       scrollWithAnimation={false}
-      style={`${scrollHeight ? `height:${scrollHeight}px;` : ''}${positioned ? '' : 'visibility:hidden;'}`}
+      style={`${viewportHeight || scrollHeight ? `height:${viewportHeight || scrollHeight}px;` : ''}${positioned ? '' : 'visibility:hidden;'}`}
       onScroll={() => {
         if (initializedKey.current && scrollTarget) setScrollTarget('')
       }}

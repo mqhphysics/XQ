@@ -12,10 +12,12 @@ export function NativeContentPager({
   index,
   onSelect,
   pages,
+  viewportHeight,
 }: {
   index: number
   onSelect: (index: number) => void | boolean | Promise<void | boolean>
   pages: ReactNode[]
+  viewportHeight?: number
 }) {
   const id = `native-content-${useId().replace(/[^a-z0-9]/gi, '')}`
   const [displayed, setDisplayed] = useState(index)
@@ -41,6 +43,7 @@ export function NativeContentPager({
   useDidHide(reset)
   useDidShow(reset)
   useEffect(() => {
+    if (viewportHeight) return
     let alive = true,
       timer: ReturnType<typeof setTimeout> | undefined
     const measure = () => {
@@ -73,7 +76,7 @@ export function NativeContentPager({
       Taro.eventCenter.off(layoutEvent, measure)
       Taro.offWindowResize(measure)
     }
-  }, [pages, id])
+  }, [pages, id, viewportHeight])
   const select = async (target: number) => {
     const ticket = ++selection.current
     setDisplayed(target)
@@ -114,7 +117,7 @@ export function NativeContentPager({
         circular={false}
         disableTouch={edgeGesture}
         skipHiddenItemLayout={false}
-        style={`height:${height}px;`}
+        style={`height:${viewportHeight || height}px;`}
         onChange={(event) => {
           if (event.detail.source === 'touch') void select(event.detail.current)
         }}

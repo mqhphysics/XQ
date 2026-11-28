@@ -60,9 +60,11 @@ const write = (key: string, value: unknown) => {
 export function NativeTechnicalBoard({
   recorder,
   onMode,
+  onFinished,
 }: {
   recorder: Recorder
   onMode: (mode: 'live' | 'summary') => void
+  onFinished?: (() => Promise<void>) | undefined
 }) {
   const { workspace, error, busy, unsynced } = recorder
   const user = readSession()?.user,
@@ -203,7 +205,14 @@ export function NativeTechnicalBoard({
         </Button>
       </View>
       <View className="native-record-match-controls">
-        <NativeMatchClock matchId={workspace!.matchId} allowStart={workspace!.canRecord} compact />
+        <NativeMatchClock
+          matchId={workspace!.matchId}
+          allowStart={workspace!.canRecord}
+          allowLiveControls={workspace!.canRecord}
+          beforeFinish={recorder.flush}
+          onFinished={onFinished}
+          compact
+        />
       </View>
       <View className="native-record-players">
         {onPitch.length ? (

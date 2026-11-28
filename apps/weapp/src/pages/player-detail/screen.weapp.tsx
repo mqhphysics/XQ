@@ -2,9 +2,9 @@ import {
   NativeContentPager,
   measureNativeContent,
 } from '../../components/native-navigation/content-pager.weapp'
-import { Button, Text, View } from '@tarojs/components'
+import { Button, ScrollView, Text, View } from '@tarojs/components'
 import Taro, { getCurrentInstance } from '@tarojs/taro'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useNativeRefreshTask } from '../../features/product/native-refresh.weapp'
 import { PublicShell } from '../../components/public-shell'
 import { DataState } from '../../components/public-ui'
@@ -53,6 +53,35 @@ export default function NativePlayerScreen({
       peekNativeProduct<PlayerDetailResponse>(playerPath) || null,
     ),
     [tab, setTab] = useNativeRouteState('player-tab-v2', 0)
+  const panelId = 'player-panels-' + useId().replace(/[^a-z0-9]/gi, '')
+  const [panelHeight, setPanelHeight] = useState(() =>
+    Math.max(140, Taro.getWindowInfo().windowHeight - 340),
+  )
+  useEffect(() => {
+    if (!player) return
+    const measure = () =>
+      Taro.nextTick(() => {
+        const selector = '#' + panelId
+        Taro.createSelectorQuery()
+          .select(selector)
+          .boundingClientRect()
+          .select('.native-detail-host >>> ' + selector)
+          .boundingClientRect()
+          .exec((values: Array<{ top?: number } | null>) => {
+            const top = values.find((value) => typeof value?.top === 'number')?.top
+            if (top === undefined || top < 0) return
+            const win = Taro.getWindowInfo()
+            setPanelHeight(
+              Math.max(140, Math.floor((win.safeArea?.bottom ?? win.windowHeight) - top) - 12),
+            )
+          })
+      })
+    measure()
+    Taro.onWindowResize(measure)
+    return () => {
+      Taro.offWindowResize(measure)
+    }
+  }, [panelId, player])
   const [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0),
     [editing, setEditing] = useState(false)
@@ -163,80 +192,98 @@ export default function NativePlayerScreen({
             </Button>
           )}
           <NativeDetailTabs tabs={tabs} selected={tab} onSelect={setTab} />
-          <NativeContentPager
-            index={tab}
-            onSelect={setTab}
-            pages={[
-              <>
-                {player.posts?.length ? (
-                  player.posts.map((post) => (
-                    <PostCard key={post.id} post={post} onOpen={() => void openPost(post.id)} />
-                  ))
-                ) : (
-                  <Text className="native-profile-copy">暂无球员动态</Text>
-                )}
-              </>,
-              <NativeEntitySchedule
-                entityKey={`player:${playerId}`}
-                matches={player.recentMatches}
-                active={tab === 1}
-                compact={compact}
-                emptyText="暂无赛程"
-                perspectiveTeamIds={player.team ? [player.team.id] : []}
-                renderMeta={(match) => ({
-                  appearanceLabel: formatPlayerAppearance(match),
-                  appearanceTeamId: match.playerTeamId ?? player.team?.id ?? null,
-                })}
-              />,
-              <>
-                <NativeStats
-                  values={[
-                    ['出场', player.stats.appearances],
-                    ['首发', player.stats.starts],
-                    ['分钟', player.stats.minutes],
-                    ['进球', player.stats.goals],
-                    ['助攻', player.stats.assists],
-                    ['黄 / 红牌', `${player.stats.yellowCards} / ${player.stats.redCards}`],
-                  ]}
-                />
-                <Text className="native-profile-section-title">五维能力</Text>
-                {(
-                  [
-                    ['射门', player.abilities.shooting],
-                    ['速度', player.abilities.speed],
-                    ['盘带', player.abilities.dribbling],
-                    ['传球', player.abilities.passing],
-                    ['防守', player.abilities.defending],
-                  ] as const
-                ).map(([label, value]) => (
-                  <View className="native-ability" key={label}>
-                    <Text>{label}</Text>
-                    <View>
-                      <View style={`width:${Math.max(0, Math.min(value || 0, 100))}%;`} />
+          <View id={panelId}>
+            <NativeContentPager
+              index={tab}
+              onSelect={setTab}
+              viewportHeight={panelHeight}
+              pages={[
+                <>
+                  {player.posts?.length ? (
+                    player.posts.map((post) => (
+                      <PostCard key={post.id} post={post} onOpen={() => void openPost(post.id)} />
+                    ))
+                  ) : (
+                    <Text className="native-profile-copy">暂无球员动态</Text>
+                  )}
+                </>,
+                <NativeEntitySchedule
+                  entityKey={`player:${playerId}`}
+                  matches={player.recentMatches}
+                  active={tab === 1}
+                  compact={compact}
+                  viewportHeight={panelHeight}
+                  emptyText="暂无赛程"
+                  perspectiveTeamIds={player.team ? [player.team.id] : []}
+                  renderMeta={(match) => ({
+                    appearanceLabel: formatPlayerAppearance(match),
+                    appearanceTeamId: match.playerTeamId ?? player.team?.id ?? null,
+                  })}
+                />,
+                <>
+                  <NativeStats
+                    values={[
+                      ['出场', player.stats.appearances],
+                      ['首发', player.stats.starts],
+                      ['分钟', player.stats.minutes],
+                      ['进球', player.stats.goals],
+                      ['助攻', player.stats.assists],
+                      ['黄 / 红牌', `${player.stats.yellowCards} / ${player.stats.redCards}`],
+                    ]}
+                  />
+                  <Text className="native-profile-section-title">五维能力</Text>
+                  {(
+                    [
+                      ['射门', player.abilities.shooting],
+                      ['速度', player.abilities.speed],
+                      ['盘带', player.abilities.dribbling],
+                      ['传球', player.abilities.passing],
+                      ['防守', player.abilities.defending],
+                    ] as const
+                  ).map(([label, value]) => (
+                    <View className="native-ability" key={label}>
+                      <Text>{label}</Text>
+                      <View>
+                        <View style={`width:${Math.max(0, Math.min(value || 0, 100))}%;`} />
+                      </View>
+                      <Text>{value ?? '—'}</Text>
                     </View>
-                    <Text>{value ?? '—'}</Text>
-                  </View>
-                ))}
-                <NativePlayerRadar abilities={player.abilities} active={tab === 0} />
-              </>,
-              <>
-                <NativeFacts
-                  values={[
-                    ['年级', player.academicYear || '未填写'],
-                    ['专业', player.major || '未填写'],
-                    ['身高', player.heightCm ? `${player.heightCm} cm` : '未填写'],
-                    ['惯用脚', footLabel(player.dominantFoot)],
-                    ['家乡', player.hometown || '未填写'],
-                    ['位置', positionLabel(player.position)],
-                  ]}
-                />
-                <Text className="native-profile-section-title">个人简介</Text>
-                <Text className="native-profile-copy">
-                  {player.bio || '这位球员暂时没有填写简介'}
-                </Text>
-              </>,
-            ].map((_, index, list) => list[[2, 1, 0, 3][index]!])}
-          />
+                  ))}
+                  <NativePlayerRadar abilities={player.abilities} active={tab === 0} />
+                </>,
+                <>
+                  <NativeFacts
+                    values={[
+                      ['年级', player.academicYear || '未填写'],
+                      ['专业', player.major || '未填写'],
+                      ['身高', player.heightCm ? `${player.heightCm} cm` : '未填写'],
+                      ['惯用脚', footLabel(player.dominantFoot)],
+                      ['家乡', player.hometown || '未填写'],
+                      ['位置', positionLabel(player.position)],
+                    ]}
+                  />
+                  <Text className="native-profile-section-title">个人简介</Text>
+                  <Text className="native-profile-copy">
+                    {player.bio || '这位球员暂时没有填写简介'}
+                  </Text>
+                </>,
+              ].map((_, index, list) => {
+                const page = list[[2, 1, 0, 3][index]!]
+                return index === 1 ? (
+                  page
+                ) : (
+                  <ScrollView
+                    scrollY
+                    enhanced
+                    showScrollbar={false}
+                    style={`height:${panelHeight}px;`}
+                  >
+                    {page}
+                  </ScrollView>
+                )
+              })}
+            />
+          </View>
           {editing && user && ownPlayer && (
             <NativeSelfPlayerDialog
               playerId={playerId}

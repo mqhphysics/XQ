@@ -3,12 +3,10 @@ import {
   Canvas,
   Image,
   Input,
-  Script,
   Slider,
   Text,
   View,
   type BaseEventOrig,
-  type CommonEventFunction,
   type ITouchEvent,
 } from '@tarojs/components'
 import Taro from '@tarojs/taro'
@@ -26,13 +24,6 @@ import {
 } from './crop.logic'
 import './image.weapp.scss'
 import { exportNativeCrop } from './export.weapp'
-
-/* Module exported by ./crop-gesture.wxs; CompileMode binds it in the view layer (never called from JS). */
-declare const cropGestureWxs: {
-  start: CommonEventFunction
-  move: CommonEventFunction
-  end: CommonEventFunction
-}
 
 function readTouchPoint(event: BaseEventOrig): { x: number; y: number } | null {
   const touch = event as Partial<ITouchEvent>
@@ -68,17 +59,15 @@ export function NativeImageCropper({
     ratio === 1
       ? Math.max(160, Math.min(196, Math.floor(winWidth - 136)))
       : Math.max(244, Math.min(316, Math.floor(winWidth - 84)))
-  const frameHeight = Math.max(96, Math.round(frameWidth / ratio))
+  const frameHeight = frameWidth / ratio
   const fixedBodyHeight = ratio === 1 ? 378 : 316
 
   const [image, setImage] = useState<{ path: string; width: number; height: number } | null>(null)
-  const [imageSeq, setImageSeq] = useState(0)
   const [zoom, setZoom] = useState(1)
   const [rotation, setRotation] = useState(0)
   const [angleDraft, setAngleDraft] = useState('0')
   const [flipX, setFlipX] = useState(false)
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
-  const [wxsSync, setWxsSync] = useState(0)
   const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
   const gestureRef = useRef<{
     startX: number
@@ -100,7 +89,6 @@ export function NativeImageCropper({
   const syncPan = (nextPan: { x: number; y: number }) => {
     panRef.current = nextPan
     setPan(nextPan)
-    setWxsSync((n) => n + 1)
   }
 
   const choose = async () => {
@@ -120,7 +108,6 @@ export function NativeImageCropper({
       const info = await Taro.getImageInfo({ src: path })
       const loaded = { path: info.path, width: info.width, height: info.height }
       setImage(loaded)
-      setImageSeq((seq) => seq + 1)
       setZoom(1)
       setRotation(0)
       setAngleDraft('0')
@@ -173,7 +160,6 @@ export function NativeImageCropper({
   const toggleFlip = () => {
     if (busy) return
     setFlipX((value) => !value)
-    setWxsSync((n) => n + 1)
   }
 
   const save = async () => {
@@ -251,10 +237,8 @@ export function NativeImageCropper({
                 if (!g || busy) return
                 const p = readTouchPoint(event)
                 if (!p) return
-                panRef.current = clampCropPan(
-                  g.baseX + (p.x - g.startX),
-                  g.baseY + (p.y - g.startY),
-                  metrics,
+                syncPan(
+                  clampCropPan(g.baseX + (p.x - g.startX), g.baseY + (p.y - g.startY), metrics),
                 )
               }}
               onTouchEnd={(event) => {
@@ -270,34 +254,12 @@ export function NativeImageCropper({
                 setPan({ ...panRef.current })
               }}
             >
-              <View compileMode className="native-image-cropper__wxs-host">
-                <Script src="./crop-gesture.wxs" module="cropGestureWxs" />
-                <View
-                  key={imageSeq}
-                  className="native-image-cropper__wxs-target"
-                  data-panx={pan.x}
-                  data-pany={pan.y}
-                  data-rot={rotation}
-                  data-flip={flipX ? -1 : 1}
-                  data-cos={metrics.cos}
-                  data-sin={metrics.sin}
-                  data-au={metrics.availU}
-                  data-av={metrics.availV}
-                  data-busy={busy ? '1' : '0'}
-                  data-sync={wxsSync}
-                  style={`left:${(frameWidth - metrics.imageWidth) / 2}px;top:${(frameHeight - metrics.imageHeight) / 2}px;width:${metrics.imageWidth}px;height:${metrics.imageHeight}px;transform:translate3d(${pan.x}px,${pan.y}px,0) rotate(${rotation}deg) scaleX(${flipX ? -1 : 1});`}
-                  onTouchStart={cropGestureWxs.start}
-                  onTouchMove={cropGestureWxs.move}
-                  onTouchEnd={cropGestureWxs.end}
-                  onTouchCancel={cropGestureWxs.end}
-                >
-                  <Image
-                    className="native-image-cropper__movable-img"
-                    src={image.path}
-                    mode="scaleToFill"
-                  />
-                </View>
-              </View>
+              <Image
+                className="native-image-cropper__photo"
+                src={image.path}
+                mode="scaleToFill"
+                style={`left:${(frameWidth - metrics.imageWidth) / 2}px;top:${(frameHeight - metrics.imageHeight) / 2}px;width:${metrics.imageWidth}px;height:${metrics.imageHeight}px;transform:translate3d(${pan.x}px,${pan.y}px,0) rotate(${rotation}deg) scaleX(${flipX ? -1 : 1});`}
+              />
               <View className="native-image-cropper__guides" />
             </View>
             <View className="native-image-cropper__controls">
