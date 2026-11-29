@@ -46,6 +46,7 @@ export const technicalApi = {
       items: Array<{
         matchId: string
         recorded: boolean
+        pendingReason?: string | null
         homeScore: number | null
         awayScore: number | null
       }>

@@ -267,6 +267,11 @@ export function NativeTechnicalEntry({
         <NativeMatchClock
           matchId={matchId}
           initial={match?.clock}
+          initialScore={match?.id === matchId ? [match.homeScore, match.awayScore] : undefined}
+          teamNames={[
+            match?.homeTeam?.name || match?.homeTeam?.shortName || '待定',
+            match?.awayTeam?.name || match?.awayTeam?.shortName || '待定',
+          ]}
           allowStart
           allowLiveControls
           openRequest={clockRequest}
@@ -307,6 +312,7 @@ export function NativeTechnicalEntry({
 }
 type EntryMatch = {
   recordingComplete?: boolean
+  pendingReason?: string | null | undefined
   id: string
   tournamentId?: string
   competitionTag?: string
@@ -424,7 +430,8 @@ export function NativeReporterMatches({
             ...(tag ? { competitionTag: tag } : {}),
             homeScore: entry?.homeScore ?? match.homeScore,
             awayScore: entry?.awayScore ?? match.awayScore,
-            recordingComplete: overview.completionRuleVersion === 1 && entry?.recorded === true,
+            recordingComplete: entry?.recorded === true,
+            pendingReason: entry?.pendingReason,
           }
         })
     }

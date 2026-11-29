@@ -76,12 +76,39 @@ export async function standardProgression(
   const ordered = [...groups].sort((a, b) =>
     groupKey(a.name) < groupKey(b.name) ? -1 : groupKey(a.name) > groupKey(b.name) ? 1 : 0,
   )
-  const seeds = defaultGroupCrossing(
+  const defaultSeeds = defaultGroupCrossing(
     ordered.map((group) => group.id),
     places,
   )
+  const keys = new Map(ordered.map((group) => [groupKey(group.name), group.id]))
+  const titles = first?.map((match) => match.title.normalize('NFKC').toUpperCase()) ?? []
+  const hasSeedLabels = titles.some((title) =>
+    /(?:^|[^A-Z])[A-Z]\s*(?:组\s*第?)?\s*[1-9一二]/.test(title),
+  )
+  // An advertised draw can list the same four fixtures in a different order, or use other pairings.
+  // If only part of it is legible, wait for an explicit rule rather than mixing two draws.
+  const seeds = hasSeedLabels
+    ? titles.flatMap((title) => {
+        const pair = title.match(
+          /(?:^|[^A-Z])([A-Z])\s*(?:组\s*第?)?\s*([12一二])(?:名)?\s*(?:VS\.?|对阵|对|[-–—:])\s*([A-Z])\s*(?:组\s*第?)?\s*([12一二])(?:名)?(?!\d)/,
+        )
+        if (!pair) return []
+        const home = keys.get(pair[1]!),
+          away = keys.get(pair[3]!)
+        const rank = (value: string) => (value === '1' || value === '一' ? 1 : 2)
+        if (!home || !away || rank(pair[2]!) > places || rank(pair[4]!) > places) return []
+        return [
+          [
+            { groupId: home, rank: rank(pair[2]!) },
+            { groupId: away, rank: rank(pair[4]!) },
+          ] as const,
+        ]
+      })
+    : defaultSeeds
   if (
     first?.length === seeds.length &&
+    first.length === defaultSeeds.length &&
+    new Set(seeds.flat().map((seed) => seed.groupId + ':' + seed.rank)).size === seeds.length * 2 &&
     groupStage &&
     groups.every((group) => group.stageId === groupStage) &&
     new Set(groups.map((group) => groupKey(group.name))).size === groups.length

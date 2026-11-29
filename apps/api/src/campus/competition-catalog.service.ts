@@ -4,6 +4,7 @@ import { centerError } from '../admin-center/admin-center.policy'
 import { CampusCommandService } from './campus-command.service'
 import type { CampusReasonDto, CreateCupDto } from './campus.dto'
 import { selectPublicTournament } from '../common/public-tournament'
+import { firstPublicKickoff, newestTournaments } from '../common/tournament-order'
 
 @Injectable()
 export class CompetitionCatalogService {
@@ -42,6 +43,9 @@ export class CompetitionCatalogService {
           competitionDefinitionId: true,
           name: true,
           status: true,
+          createdAt: true,
+          matches: firstPublicKickoff,
+          season: { select: { startsOn: true } },
           _count: { select: { matches: true, teamRegistrations: true } },
         },
       }),
@@ -50,7 +54,8 @@ export class CompetitionCatalogService {
         throw error
       }),
     ])
-    return { competitions, seasons, tournaments, defaultTournamentId: featured?.id ?? null }
+    const ordered = newestTournaments(tournaments, (row) => row.matches?.[0]?.scheduledStartAt)
+    return { competitions, seasons, tournaments: ordered.map(({ matches: _matches, season: _season, createdAt: _created, ...row }) => row), defaultTournamentId: featured?.id ?? null }
   }
   admin(auth: string | undefined) {
     return this.command.read(auth, false, async (tx, actor) => {

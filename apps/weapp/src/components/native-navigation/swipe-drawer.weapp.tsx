@@ -4,12 +4,16 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type PropsWithChildren,
 } from 'react'
 import { nativeTouchPoint } from '../../features/native-navigation/index.weapp'
-import { drawerRelease, drawerSpring } from '../../features/native-social/interaction.logic.weapp'
+import { drawerRelease } from '../../features/native-social/interaction.logic.weapp'
+import { createSettlingMotion } from '../../features/native-navigation/settling-motion.weapp'
+import { createMotionFrame } from '../../features/native-navigation/motion-frame.weapp'
+import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 import { useNativePreferences } from '../native-ui/preferences.weapp'
 
 export interface NativeSwipeDrawerHandle {
@@ -19,56 +23,47 @@ export const NativeSwipeDrawer = forwardRef<
   NativeSwipeDrawerHandle,
   PropsWithChildren<{ onClose: () => void; onInterrupt: () => void; top: number }>
 >(function NativeSwipeDrawer({ children, onClose, onInterrupt, top }, ref) {
-  const width = Taro.getWindowInfo().windowWidth * 0.77
+  const width = useNativeViewport().windowWidth * 0.77
   const { reduceMotion } = useNativePreferences()
-  const [x, setX] = useState(-width)
-  const position = useRef(-width),
-    velocity = useRef(0),
-    timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [frame, setFrame] = useState({ progress: -1, duration: 0 })
+  const velocity = useRef(0)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const closing = useRef(false)
   const callbacks = useRef({ onClose, onInterrupt })
   callbacks.current = { onClose, onInterrupt }
-  const stop = () => {
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = null
-  }
-  const render = (next: number) => {
-    position.current = next
-    setX(next)
-  }
+  const frames = useMemo(() => createMotionFrame<typeof frame>(setFrame), [])
+  const motion = useMemo(
+    () =>
+      createSettlingMotion(
+        (progress, duration, immediate) => {
+          frames.push({ progress, duration }, immediate)
+          if (closing.current && progress === -1) {
+            clearTimeout(closeTimer.current)
+            closeTimer.current = setTimeout(() => {
+              if (closing.current) callbacks.current.onClose()
+            }, duration)
+          }
+        },
+        (callback) => Taro.nextTick(callback),
+      ),
+    [frames],
+  )
   const animate = (target: number) => {
-    stop()
+    clearTimeout(closeTimer.current)
+    closing.current = target < 0
     if (reduceMotion) {
-      render(target)
-      if (target < 0) Taro.nextTick(() => callbacks.current.onClose())
-      return
-    }
-    const start = Date.now(),
-      origin = position.current,
-      initialVelocity = velocity.current
-    const tick = () => {
-      const frame = drawerSpring(origin, initialVelocity, target, (Date.now() - start) / 1000)
-      velocity.current = frame.velocity
-      const next = frame.position
-      if (
-        (target < 0 && next <= -width) ||
-        (target === 0 && next >= 0) ||
-        (Math.abs(next - target) < 0.5 && Math.abs(velocity.current) < 5)
-      ) {
-        render(target)
-        velocity.current = 0
-        timer.current = null
-        if (target < 0) callbacks.current.onClose()
-        return
-      }
-      render(next)
-      timer.current = setTimeout(tick, 16)
-    }
-    timer.current = setTimeout(tick, 16)
+      motion.drag(target)
+    } else motion.animate(target)
   }
-  useImperativeHandle(ref, () => ({ close: () => animate(-width) }))
+  useImperativeHandle(ref, () => ({ close: () => animate(-1) }))
   useEffect(() => {
     animate(0)
-    return stop
+    return () => {
+      closing.current = false
+      clearTimeout(closeTimer.current)
+      frames.clear()
+      motion.cancel()
+    }
   }, [])
   const gesture = useRef<{
     point: NonNullable<ReturnType<typeof nativeTouchPoint>>
@@ -80,26 +75,31 @@ export const NativeSwipeDrawer = forwardRef<
   } | null>(null)
   return (
     <RootPortal>
-      <View
-        className="native-account-mask"
-        catchMove
-        style={`background:rgba(18,37,25,${Math.max(0, Math.min(1, 1 + x / width)) * 0.4});`}
-        onClick={() => animate(-width)}
-      >
+      <View className="native-account-mask">
+        <View
+          className="native-account-mask__shade"
+          catchMove
+          style={`opacity:${Math.max(0, Math.min(1, frame.progress + 1))};transition-duration:${frame.duration}ms;`}
+          onClick={() => animate(-1)}
+        />
         <View
           className="native-account-drawer"
-          style={`width:${width}px;padding-top:${top}px;animation:none;transform:translate3d(${x}px,0,0);`}
+          style={`width:${width}px;padding-top:${top}px;transform:translate3d(${frame.progress * width}px,0,0);transition-duration:${frame.duration}ms;`}
           role="dialog"
           aria-label="个人侧栏"
           onClick={(event) => event.stopPropagation()}
           onTouchStart={(event) => {
             const point = nativeTouchPoint(event)
             if (!point) return
-            stop()
+            closing.current = false
+            clearTimeout(closeTimer.current)
+            const anchor = motion.position()
+            motion.drag(anchor)
+            velocity.current = 0
             callbacks.current.onInterrupt()
             gesture.current = {
               point,
-              anchor: position.current,
+              anchor: anchor * width,
               last: point.x,
               at: point.at,
               horizontal: false,
@@ -115,7 +115,7 @@ export const NativeSwipeDrawer = forwardRef<
             if (!state.horizontal) {
               if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
                 state.vertical = true
-                if (position.current < -0.5) animate(0)
+                if (motion.position() * width < -0.5) animate(0)
                 return
               }
               if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.4) return
@@ -126,19 +126,19 @@ export const NativeSwipeDrawer = forwardRef<
             state.last = point.x
             state.at = point.at
             const raw = state.anchor + dx
-            render(Math.max(-width, raw > 0 ? raw * 0.1 : raw))
+            motion.drag(Math.max(-width, raw > 0 ? raw * 0.1 : raw) / width)
           }}
           onTouchEnd={(event) => {
             const state = gesture.current,
               point = nativeTouchPoint(event)
             gesture.current = null
             if (!state?.horizontal) {
-              if (position.current < -0.5) animate(0)
+              if (motion.position() * width < -0.5) animate(0)
               return
             }
             event.stopPropagation()
             if (!point || point.at - state.at > 100) velocity.current = 0
-            animate(drawerRelease(position.current, velocity.current, width))
+            animate(drawerRelease(motion.position() * width, velocity.current, width) / width)
           }}
           onTouchCancel={() => {
             gesture.current = null

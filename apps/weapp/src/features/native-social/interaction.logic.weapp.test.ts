@@ -12,7 +12,6 @@ import {
   appendEmoji,
   draftStorageKey,
   drawerRelease,
-  drawerSpring,
   keyboardViewport,
 } from './interaction.logic.weapp.ts'
 
@@ -53,13 +52,4 @@ test('drawer closes on a decisive drag or flick and returns fully open after a c
   assert.equal(drawerRelease(-110, 0, 300), -300)
   assert.equal(drawerRelease(-30, -800, 300), -300)
   assert.equal(drawerRelease(-120, 600, 300), 0)
-})
-test('drawer spring preserves release velocity and settles after a suspended timer without slow catch-up', () => {
-  assert.deepEqual(drawerSpring(-110, -600, -300, 0), { position: -110, velocity: -600 })
-  const open = drawerSpring(-300, 0, 0, 1)
-  assert.ok(Math.abs(open.position) < 0.5 && Math.abs(open.velocity) < 5)
-  const close = drawerSpring(-110, -600, -300, 2)
-  assert.ok(Math.abs(close.position + 300) < 0.5 && Math.abs(close.velocity) < 5)
-  const midway = drawerSpring(-300, 0, 0, 0.1)
-  assert.ok(midway.position > -300 && midway.position < 0)
 })

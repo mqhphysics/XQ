@@ -97,6 +97,8 @@ export function WideScheduleRow({
             <Text className="native-schedule-row__score-main">
               {scored
                 ? `${match.homeScore} : ${match.awayScore}`
+                : match.status === 'LIVE'
+                  ? '0 : 0'
                 : match.status === 'FINISHED'
                   ? '— : —'
                   : 'VS'}

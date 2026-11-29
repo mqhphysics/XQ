@@ -46,20 +46,70 @@ function cup(): CompetitionDataResponse {
     ],
   }
 }
-test('an unassigned bracket waits for qualification, but a known participant appears during group play', () => {
+function groupPhase(count = 4) {
   const data = cup()
-  assert.equal(hasReachedKnockout(data), false)
-  data.bracket[0]!.matches[0]!.homeTeam = { id: 'known', name: '已确定出线' } as NonNullable<
-    MatchSummary['homeTeam']
-  >
-  assert.equal(hasReachedKnockout(data), true)
-  data.bracket[0]!.matches[0]!.homeTeam = null
-  data.schedule[1]!.status = 'CONFIRMED'
-  assert.equal(hasReachedKnockout(data), true)
+  data.resultsMode = 'OFFICIAL'
+  data.groups = []
+  data.schedule = []
+  for (const letter of ['A', 'B', 'C', 'D'].slice(0, count)) {
+    const home = { id: letter + '1', name: letter + '队1' } as NonNullable<MatchSummary['homeTeam']>
+    const away = { id: letter + '2', name: letter + '队2' } as NonNullable<MatchSummary['awayTeam']>
+    const standings = [home, away].map(
+      (team, index) =>
+        ({
+          rank: index + 1,
+          teamId: team.id,
+          played: 1,
+          isLive: false,
+          points: index ? 0 : 3,
+        }) as CompetitionDataResponse['groups'][number]['standings'][number],
+    )
+    data.groups.push({ id: letter, name: letter + '组', standings })
+    data.schedule.push({
+      ...match(letter, 'FINISHED', true),
+      groupName: letter + '组',
+      homeTeam: home,
+      awayTeam: away,
+      homeScore: 1,
+      awayScore: 0,
+      resultStatus: 'CONFIRMED',
+    })
+  }
+  return data
+}
+
+test('group knockout view needs at least half the groups settled and a real qualifier in a first-round slot', () => {
+  const data = groupPhase()
   data.schedule[1]!.status = 'SCHEDULED'
-  data.bracket[0]!.matches[0]!.status = 'LIVE'
+  data.schedule[2]!.status = 'SCHEDULED'
+  data.schedule[3]!.status = 'SCHEDULED'
+  const first = data.bracket[0]!.matches[0]!
+  first.homeTeam = data.schedule[0]!.homeTeam
+  assert.equal(hasReachedKnockout(data), false)
+  data.schedule[2]!.status = 'FINISHED'
+  data.schedule[2]!.resultStatus = 'LIVE_PREVIEW'
+  assert.equal(hasReachedKnockout(data), false)
+  data.schedule[2]!.resultStatus = 'CONFIRMED'
   assert.equal(hasReachedKnockout(data), true)
-  data.bracket = []
+  first.homeTeam = data.schedule[3]!.awayTeam
+  assert.equal(hasReachedKnockout(data), false)
+  first.homeTeam = null
+  assert.equal(hasReachedKnockout(data), false)
+  data.schedule[2]!.awayScore = null
+  first.homeTeam = data.schedule[0]!.homeTeam
+  assert.equal(hasReachedKnockout(data), false)
+  first.awayTeam = data.schedule[2]!.homeTeam
+  first.status = 'LIVE'
+  assert.equal(hasReachedKnockout(data), true)
+})
+
+test('odd group counts round up and a missing scheduled pairing cannot qualify a group', () => {
+  const data = groupPhase(3)
+  data.schedule[2]!.status = 'SCHEDULED'
+  const first = data.bracket[0]!.matches[0]!
+  first.homeTeam = data.schedule[0]!.homeTeam
+  assert.equal(hasReachedKnockout(data), true)
+  data.groups[1]!.standings.push({ ...data.groups[1]!.standings[0]!, teamId: 'B3', rank: 3 })
   assert.equal(hasReachedKnockout(data), false)
 })
 
@@ -75,6 +125,10 @@ test('a cup without a group stage shows its published bracket without inventing 
   const data = cup()
   data.schedule = []
   data.groups = []
+  assert.equal(hasReachedKnockout(data), false)
+  data.bracket[0]!.matches[0]!.homeTeam = { id: 'a', name: 'a' } as NonNullable<
+    MatchSummary['homeTeam']
+  >
   assert.equal(hasReachedKnockout(data), true)
   data.groups = [{ id: 'A', name: 'A组', standings: [] }]
   assert.equal(hasReachedKnockout(data), false)

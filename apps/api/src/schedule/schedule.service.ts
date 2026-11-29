@@ -1,3 +1,4 @@
+import { firstPublicKickoff, newestTournaments } from '../common/tournament-order'
 import { HttpStatus, Inject, Injectable } from '@nestjs/common'
 import { matchRecording } from './match-recording'
 import { ERROR_CODES } from '@xiaoqiu/contracts'
@@ -453,8 +454,11 @@ export class ScheduleService {
   ) {
     validateTournamentSelection(selection)
     const tournaments = await this.prisma.tournament.findMany({
-      include: { _count: { select: { scheduleRevisions: { where: { status: 'PUBLISHED' } } } } },
-      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: { select: { scheduleRevisions: { where: { status: 'PUBLISHED' } } } },
+        matches: firstPublicKickoff,
+        season: { select: { startsOn: true } },
+      },
       where: {
         organizationId,
         status: TournamentStatus.PUBLISHED,
@@ -466,7 +470,7 @@ export class ScheduleService {
     })
 
     return {
-      items: tournaments.map((tournament) => ({
+      items: newestTournaments(tournaments, (row) => row.matches?.[0]?.scheduledStartAt).map((tournament) => ({
         ...this.toTournamentView(tournament),
         hasPublishedSchedule: tournament._count.scheduleRevisions > 0,
       })),

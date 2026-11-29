@@ -189,7 +189,9 @@
 }
 .native-reporter-matches > .native-reporter-match > .native-reporter-match__state {
   flex: none;
-  white-space: nowrap;
+  max-width: 44%;
+  white-space: normal;
+  text-align: right;
   font-size: 26px;
   font-weight: 650;
 }

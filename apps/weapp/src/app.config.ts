@@ -18,7 +18,7 @@ export default defineAppConfig({
   ],
   subPackages: [
     { root: 'recording', pages: ['technical/index', 'guide/index', 'team-manage/index'] },
-    { root: 'social', pages: ['messages/index', 'compose/index', 'favorites/index'] },
+    { root: 'social', pages: ['messages/index', 'compose/index', 'favorites/index', 'versions/index'] },
   ],
   window: {
     backgroundTextStyle: 'light',

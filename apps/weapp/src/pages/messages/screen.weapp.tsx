@@ -1,3 +1,4 @@
+import { NativeRefreshIndicator } from '../../features/product/native-refresh.weapp'
 import { Button, ScrollView, Text, View } from '@tarojs/components'
 import Taro, { getCurrentInstance, useDidHide, useDidShow } from '@tarojs/taro'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
@@ -185,13 +186,15 @@ function MessageHome() {
         showScrollbar={false}
         enhanced
         refresherEnabled
-        refresherDefaultStyle="black"
+        refresherDefaultStyle="none"
+        refresherBackground="transparent"
         refresherTriggered={refreshing}
         onRefresherRefresh={() => {
           setRefreshing(true)
           void load(true)
         }}
       >
+        <NativeRefreshIndicator spinning={refreshing} />
         <View className="native-message-categories">
           {categories.map((category) => (
             <Button

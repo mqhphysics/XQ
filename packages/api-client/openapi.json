@@ -10022,7 +10022,7 @@
   "info": {
     "title": "晓球 API",
     "description": "",
-    "version": "0.9.16",
+    "version": "0.9.17",
     "contact": {}
   },
   "tags": [],
@@ -14526,6 +14526,11 @@
           "recorded": {
             "type": "boolean",
             "description": "比分与进球事件、球员、时间对应完整；助攻选填"
+          },
+          "pendingReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "当前仍需补录或核对的具体信息"
           }
         },
         "required": [

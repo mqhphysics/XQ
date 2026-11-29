@@ -12,20 +12,3 @@ export function appendEmoji(body: string, emoji: string, cursor: number, maximum
 export function drawerRelease(x: number, velocity: number, width: number) {
   return x + velocity * 0.17 < -width * 0.32 ? -width : 0
 }
-/** Analytical critical damping keeps elapsed time correct after timer throttling. */
-export function drawerSpring(
-  origin: number,
-  initialVelocity: number,
-  target: number,
-  seconds: number,
-) {
-  const omega = 24,
-    time = Math.max(0, seconds)
-  const displacement = origin - target,
-    coefficient = initialVelocity + omega * displacement
-  const decay = Math.exp(-omega * time)
-  return {
-    position: target + (displacement + coefficient * time) * decay,
-    velocity: (initialVelocity - omega * coefficient * time) * decay,
-  }
-}

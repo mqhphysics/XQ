@@ -103,6 +103,8 @@ export function NativeMatchRow({
           <Text className="native-match__score">
             {scored
               ? `${match.homeScore} : ${match.awayScore}`
+              : match.status === 'LIVE'
+                ? '0 : 0'
               : match.status === 'FINISHED'
                 ? '— : —'
                 : match.scheduledStartAt

@@ -86,28 +86,34 @@ export class AccessPolicyService {
       throw forbidden()
   }
 
+  /** Null covers this tournament; a list grants only the named matches in the organization. */
+  reporterMatchIds(session: AuthenticatedSession, tournamentId: string): string[] | null {
+    if (
+      this.isOrganizationAdministrator(session) ||
+      session.user.roles.some(
+        (role) =>
+          (role.role === 'MATCH_REPORTER' || role.role === 'TOURNAMENT_ADMIN') &&
+          role.scopeType === 'TOURNAMENT' &&
+          role.scopeId.toLowerCase() === tournamentId,
+      )
+    )
+      return null
+    return session.user.roles
+      .filter(
+        (role) =>
+          role.role === 'MATCH_REPORTER' && role.scopeType === 'MATCH' && isUUID(role.scopeId),
+      )
+      .map((role) => role.scopeId.toLowerCase())
+  }
+
   async requireMatchReporter(session: AuthenticatedSession, matchId: string) {
     const match = await this.prisma.match.findFirst({
       where: { id: objectId(matchId), organizationId: session.organizationId },
       select: { id: true, tournamentId: true },
     })
     if (!match) throw notFound()
-    if (
-      !this.isOrganizationAdministrator(session) &&
-      !session.user.roles.some(
-        (role) =>
-          (role.role === 'MATCH_REPORTER' &&
-            role.scopeType === 'MATCH' &&
-            role.scopeId.toLowerCase() === match.id) ||
-          (role.role === 'MATCH_REPORTER' &&
-            role.scopeType === 'TOURNAMENT' &&
-            role.scopeId.toLowerCase() === match.tournamentId) ||
-          (role.role === 'TOURNAMENT_ADMIN' &&
-            role.scopeType === 'TOURNAMENT' &&
-            role.scopeId.toLowerCase() === match.tournamentId),
-      )
-    )
-      throw forbidden()
+    const permitted = this.reporterMatchIds(session, match.tournamentId)
+    if (permitted && !permitted.includes(match.id)) throw forbidden()
   }
 }
 

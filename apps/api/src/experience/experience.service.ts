@@ -1,3 +1,4 @@
+import { firstPublicKickoff, newestTournaments } from '../common/tournament-order'
 import { publicSearchPlan, rankPublicSearch } from './search-relevance'
 import { playerAvatar } from '../media/player-avatar'
 import {
@@ -543,11 +544,10 @@ export class ExperienceService {
         organization: { status: 'ACTIVE' },
         season: { organizationId },
       },
-      include: { season: true },
-      orderBy: { season: { startsOn: 'desc' } },
+      include: { season: true, matches: firstPublicKickoff },
     })
 
-    return tournaments.map((tournament) => ({
+    return newestTournaments(tournaments, (row) => row.matches?.[0]?.scheduledStartAt).map((tournament) => ({
       tournamentId: tournament.id,
       tournamentName: tournament.name,
       seasonId: tournament.season.id,
@@ -812,8 +812,14 @@ export class ExperienceService {
       this.prisma,
     )
     const inferredRounds = inferGroupRoundNames(matches)
+    const openingDates = new Map<string, Date>()
+    for (const match of matches) {
+      if (match.scheduledStartAt && !openingDates.has(match.tournamentId))
+        openingDates.set(match.tournamentId, match.scheduledStartAt)
+    }
     return {
-      tournaments: tournaments.map((t) => ({
+      defaultTournamentId: tournaments[0]?.id ?? null,
+      tournaments: newestTournaments(tournaments, (row) => openingDates.get(row.id)).map((t) => ({
         id: t.id,
         name: t.name,
         cupName:

@@ -1,4 +1,5 @@
 import type { ReportAction, ReportFieldsDto } from './match-report.dto'
+import { recordingComplete } from '@xiaoqiu/contracts'
 
 export type ReportStatus = 'DRAFT' | 'SUBMITTED' | 'RETURNED' | 'CONFIRMED'
 export interface FrozenReportContext {
@@ -8,6 +9,55 @@ export interface FrozenReportContext {
 }
 
 export class ReportRuleError extends Error {}
+
+export function pendingRecordingReason(
+  home: number | null,
+  away: number | null,
+  events: readonly unknown[],
+  status: ReportStatus | null,
+  outcome: unknown,
+  live: boolean,
+): string | null {
+  if (status === 'RETURNED') return '报告已退回'
+  if (status === 'SUBMITTED') return '等待审核'
+  if (status === 'DRAFT') return '草稿待提交'
+  if (
+    status === 'CONFIRMED' &&
+    ['HOME_FORFEIT', 'AWAY_FORFEIT', 'BOTH_FORFEIT', 'ABANDONED'].includes(String(outcome))
+  )
+    return null
+  if (home === null || away === null) return '待录比分'
+  if (live) return '待确认赛果'
+  const rows = events.filter(
+    (item): item is Record<string, unknown> =>
+      typeof item === 'object' && item !== null && !Array.isArray(item),
+  )
+  if (rows.length !== events.length) return '待核对事件记录'
+  const goals = rows.filter((event) => event.kind === 'GOAL' || event.kind === 'OWN_GOAL')
+  if (!recordingComplete(home, away, rows)) {
+    const homeGoals = goals.filter((goal) =>
+      goal.kind === 'OWN_GOAL' ? goal.side === 'AWAY' : goal.side === 'HOME',
+    ).length
+    const awayGoals = goals.length - homeGoals
+    if (homeGoals > home || awayGoals > away) return '待核对进球与比分'
+    if (home + away > goals.length) return `待补 ${home + away - goals.length} 个进球`
+    const lacksScorer = goals.some((goal) => goal.kind !== 'OWN_GOAL' && !goal.playerId)
+    const lacksMinute = goals.some((goal) => goal.minute === '' || goal.minute == null)
+    if (lacksScorer && lacksMinute) return '待补进球人和时间'
+    if (lacksScorer) return '待补进球人'
+    if (lacksMinute) return '待补进球时间'
+    return '待核对进球明细'
+  }
+  const missing = new Set<string>()
+  for (const row of rows) {
+    if (row.kind === 'GOAL' || row.kind === 'OWN_GOAL') continue
+    const name = row.kind === 'SUBSTITUTION' ? '换人' : '牌罚'
+    if (row.minute === '' || row.minute == null) missing.add(name + '时间')
+    if (!row.playerId || (row.kind === 'SUBSTITUTION' && !row.relatedPlayerId))
+      missing.add(name + '球员')
+  }
+  return missing.size ? '待补' + [...missing].join('、') : null
+}
 
 export function nextReportStatus(
   previous: ReportStatus | null,
@@ -59,7 +109,12 @@ export function validateReportFields(
     throw new ReportRuleError('点球大战仅用于正常完赛、常规比分持平的淘汰赛')
   if (hasHomePenalty && Number(fields.homePenaltyScore) === Number(fields.awayPenaltyScore))
     throw new ReportRuleError('点球大战必须决出胜负')
-  if (fields.penaltyRounds !== undefined && (!Number.isInteger(fields.penaltyRounds) || fields.penaltyRounds < 1 || fields.penaltyRounds > 30))
+  if (
+    fields.penaltyRounds !== undefined &&
+    (!Number.isInteger(fields.penaltyRounds) ||
+      fields.penaltyRounds < 1 ||
+      fields.penaltyRounds > 30)
+  )
     throw new ReportRuleError('点球大战轮次须为 1–30 轮')
   if (fields.penaltyKicks?.length) {
     if (

@@ -6,6 +6,7 @@ import { URL } from 'node:url'
 
 import * as accessBoundary from './access-boundary.logic.ts'
 import * as nativeReadPolicy from '../product/native-read-policy.ts'
+import * as nativeMatchUpdate from '../product/native-match-update.ts'
 import { parseProductConfiguration } from './product-config.logic.ts'
 
 const require = createRequire(import.meta.url)
@@ -57,6 +58,7 @@ function fixture({ web = true, enabled = true, session = null, needsAccount = fa
     configurationReads: 0,
     requests: [],
     invalidations: 0,
+    events: [],
     respond: () => ({ statusCode: 200, data: { items: [] } }),
   }
   const sessionApi = {
@@ -94,6 +96,7 @@ function fixture({ web = true, enabled = true, session = null, needsAccount = fa
   const taro = {
     ENV_TYPE: { WEB: 'WEB', WEAPP: 'WEAPP' },
     getEnv: () => (web ? 'WEB' : 'WEAPP'),
+    eventCenter: { trigger: (event) => state.events.push(event) },
     request: async (request) => {
       state.requests.push(request)
       return state.respond(request)
@@ -123,6 +126,8 @@ function fixture({ web = true, enabled = true, session = null, needsAccount = fa
         return { sortMatchesByStartAt: (matches) => matches }
       if (name === './get-cache') return loadGetCache()
       if (name === './native-read-policy') return nativeReadPolicy
+      if (name === './native-match-update') return nativeMatchUpdate
+      if (name === '../product/product.repository') return productModule
       if (name === './get-cache-store') return { bindGetCacheStore: () => undefined }
       if (name === '../cloud-api/proxy.logic') return loadRepository('../cloud-api/proxy.logic.ts')
       if (name.endsWith('/tournament-scope'))
@@ -144,6 +149,9 @@ function fixture({ web = true, enabled = true, session = null, needsAccount = fa
     product: productModule.productRepository,
     request: productModule.request,
     invalidateNativeReads: productModule.invalidateNativeProductReads,
+    clocks: () =>
+      loadRepository('../readonly-match/clock.repository.weapp.ts').matchClockRepository,
+    peek: productModule.peekNativeProduct,
     readonly: loadRepository('../readonly-schedule/readonly-schedule.repository.ts')
       .readonlyScheduleRepository,
     capabilities: loadRepository('./product-config.repository.ts').productConfigRepository,
@@ -429,4 +437,34 @@ test('an old logout response cannot clear a newly signed-in account', async () =
   }
   await assert.rejects(f.product.logout(), /账号已切换/)
   assert.equal(f.state.session.accessToken, 'new-token')
+})
+
+test('WeChat schedule reflects only successful start/reset responses before a refetch finishes', async () => {
+  const { state, product, clocks, peek } = fixture({ web: false, session: fictionalSession() })
+  const path = '/public/schedule'
+  state.respond = () => ({
+    statusCode: 200,
+    data: {
+      schedule: [{ id: 'm', status: 'SCHEDULED', homeScore: null, awayScore: null }],
+    },
+  })
+  await product.getPublicSchedule()
+  state.respond = () => ({
+    statusCode: 200,
+    data: { phase: 'FIRST_HALF', livePhase: 'FIRST_HALF' },
+  })
+  await clocks().start('m', 'start-id')
+  assert.equal(peek(path).schedule[0].status, 'LIVE')
+  state.respond = () => ({ statusCode: 409, data: { message: 'retry' } })
+  await assert.rejects(
+    clocks().updateLiveState('m', { clientActionId: 'first-reset', resetToScheduled: true }),
+  )
+  assert.equal(peek(path).schedule[0].status, 'LIVE')
+  state.respond = () => ({ statusCode: 200, data: { phase: 'PENDING', livePhase: null } })
+  await clocks().updateLiveState('m', { clientActionId: 'second-reset', resetToScheduled: true })
+  assert.equal(peek(path).schedule[0].status, 'SCHEDULED')
+  assert.deepEqual(state.events, [
+    nativeMatchUpdate.nativeMatchReportChanged,
+    nativeMatchUpdate.nativeMatchReportChanged,
+  ])
 })

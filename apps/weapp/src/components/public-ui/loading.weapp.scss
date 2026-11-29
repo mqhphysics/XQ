@@ -1,10 +1,12 @@
-page .native-loading-state {
+.native-loading-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
   box-sizing: border-box;
   width: 100%;
+  grid-column: 1 / -1;
+  align-self: stretch;
   min-height: 0;
   padding: 52px 24px 36px;
   border: 0;
@@ -12,10 +14,6 @@ page .native-loading-state {
   box-shadow: none;
   background: transparent;
   text-align: center;
-}
-.native-loading-state .native-loading-ring {
-  width: 64px;
-  height: 64px;
 }
 .native-loading-state__description {
   display: block;

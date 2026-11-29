@@ -2,6 +2,7 @@ import { Button, Input, Picker, Text, View } from '@tarojs/components'
 import Taro, { useDidHide, useDidShow } from '@tarojs/taro'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
+import { NativeScoreWheel } from '../../components/native-ui/score-wheel.weapp'
 import { NativeDetailActiveContext } from '../native-navigation/detail-context.weapp'
 import { useNativePanelVisible } from '../../components/native-navigation/panel-context.weapp'
 import { leagueDate, leagueTime } from '../product/league-time'
@@ -64,8 +65,17 @@ const defaultGuideClockSnapshot = (): MatchClockSnapshot => {
   }
 }
 
+type ScorePair = [string, string]
+const scorePair = (home: number | null, away: number | null): ScorePair =>
+  home === null && away === null
+    ? ['0', '0']
+    : [home === null ? '' : String(home), away === null ? '' : String(away)]
+const scoreLabel = ([home, away]: ScorePair) => `${home || '—'} : ${away || '—'}`
+
 export function NativeMatchClock({
   matchId,
+  teamNames = [],
+  initialScore,
   initial,
   allowStart = false,
   allowLiveControls = false,
@@ -81,6 +91,8 @@ export function NativeMatchClock({
   timerOnly = false,
 }: {
   matchId: string
+  teamNames?: readonly string[]
+  initialScore?: readonly [number | null, number | null] | undefined
   initial?: MatchClockSnapshot | null | undefined
   allowStart?: boolean
   allowLiveControls?: boolean
@@ -94,6 +106,8 @@ export function NativeMatchClock({
         onUpdateStartedAt: (startedAt: string) => MatchClockSnapshot
         onReset: () => MatchClockSnapshot
         onUpdateStream: (url: string | null) => MatchClockSnapshot
+        score?: readonly [number | null, number | null]
+        onScore?: (home: number, away: number) => void
       }
     | undefined
   onChanged?: ((clock: MatchClockSnapshot) => void) | undefined
@@ -171,11 +185,35 @@ export function NativeMatchClock({
     [controlDialogOpen, setControlDialogOpenState] = useState(false),
     [startedAtTimeDraft, setStartedAtTimeDraft] = useState('12:00'),
     [streamDraft, setStreamDraft] = useState(''),
+    [streamExpanded, setStreamExpanded] = useState(false),
     [streamError, setStreamError] = useState(''),
     [controlError, setControlError] = useState('')
   const dialogChangeRef = useRef(onDialogOpenChange)
   dialogChangeRef.current = onDialogOpenChange
+  const scoreRead = useRef(0)
+  const currentMatch = useRef(matchId)
+  currentMatch.current = matchId
+  const draft = useRef<ScorePair | null>(null)
+  const baseline = useRef<ScorePair | null>(null)
+  const lastKnown = useRef<{ id: string; value: ScorePair } | null>(null)
+  const [score, setScore] = useState<ScorePair | null>(null)
+  const [scoreError, setScoreError] = useState('')
+  const [liveScore, setLiveScore] = useState<string | null>(null)
+  const scoreAttempt = useRef<{ matchId: string; user: string; score: string; id: string } | null>(
+    null,
+  )
+  const finishAttempt = useRef('')
+  const acceptScore = (value: ScorePair | null) => {
+    baseline.current = value
+    draft.current = value
+    setScore(value)
+    if (value) {
+      lastKnown.current = { id: matchId, value }
+      setLiveScore(scoreLabel(value))
+    }
+  }
   const setControlDialogOpen = (open: boolean) => {
+    if (!open) scoreRead.current++
     setControlDialogOpenState(open)
     dialogChangeRef.current?.(open)
   }
@@ -279,30 +317,85 @@ export function NativeMatchClock({
   }
 
   const openControlModal = () => {
+    setStreamExpanded(false)
     setStreamDraft(clock?.liveStreamUrl || (guideHandlers ? 'https://live.xiaoqiu.cn/match' : ''))
     setStartedAtTimeDraft(defaultStartedTime())
     setStreamError('')
     setControlError('')
+    setScoreError('')
+    const known = isGuide ? propGuideHandlers?.score : initialScore
+    acceptScore(
+      known
+        ? scorePair(...known)
+        : lastKnown.current?.id === matchId
+          ? lastKnown.current.value
+          : null,
+    )
     setControlDialogOpen(true)
-    if (onFinished)
-      void productRepository
-        .getMatch(matchId, true)
-        .then((match) => {
-          setScore([String(match.homeScore ?? 0), String(match.awayScore ?? 0)])
-        })
-        .catch(() => {})
+    if (onFinished && !isGuide) void refreshScore()
   }
-  const [score, setScore] = useState<[string, string] | null>(null)
-  const [liveScore, setLiveScore] = useState<string | null>(null)
+  const refreshScore = async () => {
+    const read = ++scoreRead.current
+    const token = readSession()?.accessToken
+    const stillCurrent = () =>
+      alive.current &&
+      read === scoreRead.current &&
+      currentMatch.current === matchId &&
+      readSession()?.accessToken === token
+    setScoreError('')
+    try {
+      const match = await productRepository.getMatch(matchId, true)
+      if (!stillCurrent()) return
+      if (match.id !== matchId) throw Error('比赛已切换')
+      acceptScore(scorePair(match.homeScore, match.awayScore))
+    } catch {
+      if (stillCurrent()) setScoreError(draft.current ? '比分暂未刷新' : '比分读取失败')
+    }
+  }
+  const changeScore = (side: 0 | 1, value: string) => {
+    if (lock.current || !draft.current) return
+    scoreRead.current++
+    const next: ScorePair = [...draft.current]
+    next[side] = value
+    draft.current = next
+    setScore(next)
+    setScoreError('')
+  }
+  const scoreOwner = useRef(matchId)
+  useEffect(() => {
+    finishAttempt.current = ''
+    scoreAttempt.current = null
+    if (scoreOwner.current !== matchId) {
+      scoreOwner.current = matchId
+      lastKnown.current = null
+      acceptScore(null)
+      setScoreError('')
+      setLiveScore(null)
+      setControlDialogOpen(false)
+    }
+    return () => {
+      scoreRead.current++
+    }
+  }, [matchId])
   const workbench = compact && !!onFinished
   useEffect(() => {
     if (!workbench) return
-    let active = true
+    if (isGuide) {
+      setLiveScore(scoreLabel(scorePair(...(propGuideHandlers?.score ?? [null, null]))))
+      return
+    }
+    let active = true,
+      generation = 0
     const refresh = () => {
+      const ticket = ++generation
       void productRepository
         .getMatch(matchId, true)
         .then((match) => {
-          if (active) setLiveScore(`${match.homeScore ?? 0} : ${match.awayScore ?? 0}`)
+          if (active && ticket === generation && match.id === matchId) {
+            const value = scorePair(match.homeScore, match.awayScore)
+            lastKnown.current = { id: matchId, value }
+            setLiveScore(scoreLabel(value))
+          }
         })
         .catch(() => {})
     }
@@ -312,7 +405,7 @@ export function NativeMatchClock({
       active = false
       Taro.eventCenter.off(nativeMatchReportChanged, refresh)
     }
-  }, [workbench, matchId])
+  }, [workbench, matchId, isGuide, propGuideHandlers?.score?.[0], propGuideHandlers?.score?.[1]])
   const openControls = useRef(openControlModal)
   openControls.current = openControlModal
   useEffect(() => {
@@ -324,7 +417,6 @@ export function NativeMatchClock({
     if (guideHandlers) {
       const value = guideHandlers.onStart()
       publish(value, true)
-      setControlDialogOpen(false)
       void Taro.showToast?.({ title: '比赛已开始', icon: 'none' })
       return
     }
@@ -528,35 +620,78 @@ export function NativeMatchClock({
 
   const updateScoreOrFinish = async (finish: boolean) => {
     if (lock.current || !clock?.canManageLive) return
-    if (!finish && (!score || !score.every((value) => /^\d{1,2}$/.test(value)))) {
+    const edited = draft.current
+    const dirty = edited && edited.some((value, side) => value !== baseline.current?.[side])
+    const writeScore = !finish || dirty
+    if (writeScore && (!edited || !edited.every((value) => /^\d{1,2}$/.test(value)))) {
       setControlError('请填写双方比分')
       return
     }
+    const user = readSession()?.accessToken ?? ''
+    if (!isGuide && !user) {
+      setControlError('请先登录后更新赛况')
+      return
+    }
+    const stillCurrent = () =>
+      alive.current &&
+      currentMatch.current === matchId &&
+      (isGuide || user === readSession()?.accessToken)
     lock.current = true
     setBusy(true)
     setControlError('')
+    scoreRead.current++
     sequence.current++
     try {
       if (finish) await beforeFinish?.()
-      const value = await matchClockRepository.updateLiveState(matchId, {
-        clientActionId: actionId(),
-        ...(finish
-          ? { finish: true }
-          : { homeScore: Number(score![0]), awayScore: Number(score![1]) }),
-      })
-      if (!alive.current) return
-      publish(value, true)
-      Taro.eventCenter.trigger('xiaoqiu:native-match-clock', { matchId, clock: value })
-      Taro.eventCenter.trigger(nativeMatchReportChanged)
+      if (!stillCurrent()) return
+      if (writeScore && edited) {
+        const homeScore = Number(edited[0]),
+          awayScore = Number(edited[1])
+        if (isGuide) propGuideHandlers?.onScore?.(homeScore, awayScore)
+        else {
+          const label = edited.join(':')
+          const previous = scoreAttempt.current
+          if (
+            !previous ||
+            previous.matchId !== matchId ||
+            previous.user !== user ||
+            previous.score !== label
+          )
+            scoreAttempt.current = { matchId, user, score: label, id: actionId() }
+          // A timeout may follow a successful write. Keep the intended score dirty until acknowledged.
+          baseline.current = null
+          const value = await matchClockRepository.updateLiveState(matchId, {
+            clientActionId: scoreAttempt.current!.id,
+            homeScore,
+            awayScore,
+          })
+          if (!stillCurrent()) return
+          publish(value, true)
+          Taro.eventCenter.trigger('xiaoqiu:native-match-clock', { matchId, clock: value })
+        }
+        scoreAttempt.current = null
+        acceptScore(edited)
+        setScoreError('')
+      }
       if (finish) {
+        if (!isGuide) {
+          if (!finishAttempt.current) finishAttempt.current = actionId()
+          const value = await matchClockRepository.updateLiveState(matchId, {
+            clientActionId: finishAttempt.current,
+            finish: true,
+          })
+          if (!stillCurrent()) return
+          finishAttempt.current = ''
+          publish(value, true)
+          Taro.eventCenter.trigger('xiaoqiu:native-match-clock', { matchId, clock: value })
+        }
         setControlDialogOpen(false)
         await onFinished?.()
       } else {
-        if (score) setLiveScore(score.join(' : '))
         void Taro.showToast({ title: '比分已保存', icon: 'none' })
       }
     } catch (reason) {
-      if (alive.current)
+      if (stillCurrent())
         setControlError(reason instanceof Error ? reason.message : '保存失败，请重试')
     } finally {
       lock.current = false
@@ -760,43 +895,79 @@ export function NativeMatchClock({
                 ? '确认比赛开始与直播'
                 : '赛况与直播管理'
           }
-          compact={!onFinished && !(running && canManageLive)}
+          compact={!running || !canManageLive}
+          minBodyHeight={running ? 240 : 180}
           onClose={() => !busy && setControlDialogOpen(false)}
           footer={
             running && canManageLive ? (
-              <Button
-                className="native-match-clock__reset-btn"
-                disabled={busy}
-                onClick={() => void resetMatchToScheduled()}
-              >
-                取消开赛
-              </Button>
+              <View className="native-match-clock__footer">
+                <Button
+                  className="native-match-clock__reset-btn"
+                  disabled={busy}
+                  onClick={() => void resetMatchToScheduled()}
+                >
+                  取消开赛
+                </Button>
+                {onFinished && (
+                  <Button
+                    className="native-match-clock__finish"
+                    disabled={busy}
+                    loading={busy}
+                    onClick={() => void updateScoreOrFinish(true)}
+                  >
+                    {busy ? '正在保存' : '比赛结束'}
+                  </Button>
+                )}
+              </View>
             ) : undefined
           }
           busy={busy}
         >
           <View className="native-match-clock__modal">
             {controlError && <Text className="native-error">{controlError}</Text>}
+            {onFinished && running && canManageLive && !score && !scoreError && (
+              <Text className="native-note">正在读取比分…</Text>
+            )}
+            {scoreError && (
+              <View className="native-match-clock__stream-actions">
+                <Text className="native-note">{scoreError}</Text>
+                <Button
+                  className="native-button"
+                  disabled={busy}
+                  onClick={() => void refreshScore()}
+                >
+                  重新读取
+                </Button>
+              </View>
+            )}
+            {teamNames.length === 2 && !(onFinished && running && canManageLive && score) && (
+              <View className="native-match-clock__fixture-names">
+                <Text>{teamNames[0]}</Text>
+                <Text>对</Text>
+                <Text>{teamNames[1]}</Text>
+              </View>
+            )}
             {onFinished && running && canManageLive && score && (
               <View className="native-match-clock__modal-section">
-                <Text className="native-match-clock__modal-label">比分（主队 / 客队）</Text>
                 <View className="native-match-clock__score-row">
-                  <Input
-                    className="native-field"
-                    type="number"
-                    maxlength={2}
+                  <Text className="native-match-clock__home-name">{teamNames[0] || '待定'}</Text>
+                  <Text className="native-match-clock__away-name">{teamNames[1] || '待定'}</Text>
+                  <NativeScoreWheel
+                    className="native-match-clock__home-wheel"
+                    label={`${teamNames[0] || '主队'}比分`}
                     value={score[0]}
                     disabled={busy}
-                    onInput={(event) => setScore([event.detail.value, score[1]])}
+                    allowEmpty={score[0] === ''}
+                    onChange={(value) => changeScore(0, value)}
                   />
-                  <Text className="native-match-clock__score-separator">:</Text>
-                  <Input
-                    className="native-field"
-                    type="number"
-                    maxlength={2}
+                  <Text className="native-score-colon native-match-clock__score-separator">:</Text>
+                  <NativeScoreWheel
+                    className="native-match-clock__away-wheel"
+                    label={`${teamNames[1] || '客队'}比分`}
                     value={score[1]}
                     disabled={busy}
-                    onInput={(event) => setScore([score[0], event.detail.value])}
+                    allowEmpty={score[1] === ''}
+                    onChange={(value) => changeScore(1, value)}
                   />
                   <Button
                     className="native-button"
@@ -808,16 +979,32 @@ export function NativeMatchClock({
                 </View>
               </View>
             )}
-            {canStart && (
-              <View className="native-match-clock__modal-section">
-                <Button
-                  className="native-button native-button--primary"
-                  disabled={busy}
-                  loading={busy}
-                  onClick={() => void start()}
-                >
-                  {clock?.startSource === 'AUTO' ? '按现在开始' : '比赛开始'}
-                </Button>
+            {(canStart || onOpenTechnical) && (
+              <View className="native-match-clock__actions">
+                {canStart && (
+                  <Button
+                    className="native-match-clock__action is-kickoff"
+                    disabled={busy}
+                    loading={busy}
+                    onClick={() => void start()}
+                  >
+                    <View className="native-match-clock__action-icon is-whistle" aria-hidden />
+                    <Text>{clock?.startSource === 'AUTO' ? '按现在开始' : '比赛开始'}</Text>
+                  </Button>
+                )}
+                {onOpenTechnical && (
+                  <Button
+                    className="native-match-clock__action is-stats"
+                    disabled={busy}
+                    onClick={() => {
+                      setControlDialogOpen(false)
+                      onOpenTechnical()
+                    }}
+                  >
+                    <View className="native-match-clock__action-icon is-chart" aria-hidden />
+                    <Text>详细统计</Text>
+                  </Button>
+                )}
               </View>
             )}
             {running && canManageLive && (
@@ -830,6 +1017,7 @@ export function NativeMatchClock({
                     return (
                       <Button
                         key={item.phase}
+                        id={'native-record-phase-' + item.phase}
                         className={`native-match-clock__phase-btn${selected ? ' is-active' : ''}`}
                         disabled={busy}
                         onClick={() => void updatePhase(item.phase)}
@@ -866,61 +1054,53 @@ export function NativeMatchClock({
                 </View>
               </View>
             )}
-            {onOpenTechnical && (
-              <Button
-                className="native-button native-button--primary"
-                disabled={busy}
-                onClick={() => {
-                  setControlDialogOpen(false)
-                  onOpenTechnical()
-                }}
-              >
-                统计详细信息
-              </Button>
-            )}
-            {onFinished && running && canManageLive && (
-              <Button
-                className="native-button"
-                disabled={busy}
-                loading={busy}
-                onClick={() => void updateScoreOrFinish(true)}
-              >
-                {busy ? '正在保存' : '比赛结束'}
-              </Button>
-            )}
             {canEditStream && (
               <View className="native-match-clock__modal-section">
-                <Text className="native-match-clock__modal-label">直播网址</Text>
-                <Input
-                  className="native-field"
-                  value={streamDraft}
-                  maxlength={500}
-                  placeholder="粘贴直播网址（https://...）"
-                  onInput={(event) => {
-                    setStreamDraft(event.detail.value)
-                    setStreamError('')
-                  }}
-                />
-                {streamError && <Text className="native-error">{streamError}</Text>}
-                <View className="native-match-clock__stream-actions">
-                  {clock?.liveStreamUrl && (
-                    <Button
-                      className="native-button"
-                      disabled={busy}
-                      onClick={() => void submitStream(true)}
-                    >
-                      取消直播
-                    </Button>
-                  )}
-                  <Button
-                    className="native-button native-button--primary"
-                    disabled={busy}
-                    loading={busy}
-                    onClick={() => void submitStream(false)}
-                  >
-                    保存直播
-                  </Button>
-                </View>
+                <Button
+                  className="native-match-clock__disclosure"
+                  aria-expanded={streamExpanded}
+                  onClick={() => setStreamExpanded((value) => !value)}
+                >
+                  <Text>直播设置</Text>
+                  <View
+                    className={`native-match-clock__chevron${streamExpanded ? ' is-expanded' : ''}`}
+                    aria-hidden
+                  />
+                </Button>
+                {streamExpanded && (
+                  <>
+                    <Input
+                      className="native-field"
+                      value={streamDraft}
+                      maxlength={500}
+                      placeholder="粘贴直播网址（https://...）"
+                      onInput={(event) => {
+                        setStreamDraft(event.detail.value)
+                        setStreamError('')
+                      }}
+                    />
+                    {streamError && <Text className="native-error">{streamError}</Text>}
+                    <View className="native-match-clock__stream-actions">
+                      {clock?.liveStreamUrl && (
+                        <Button
+                          className="native-button"
+                          disabled={busy}
+                          onClick={() => void submitStream(true)}
+                        >
+                          取消直播
+                        </Button>
+                      )}
+                      <Button
+                        className="native-button native-button--primary"
+                        disabled={busy}
+                        loading={busy}
+                        onClick={() => void submitStream(false)}
+                      >
+                        保存直播
+                      </Button>
+                    </View>
+                  </>
+                )}
               </View>
             )}
           </View>

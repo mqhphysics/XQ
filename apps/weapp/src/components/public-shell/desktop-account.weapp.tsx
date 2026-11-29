@@ -1,6 +1,6 @@
 import { Button, Image, ScrollView, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { UserAvatar } from '../product-ui'
 import { VerificationBadge } from '../verification-badge'
 import { EditProfile } from '../../pages/me/desktop-profile.weapp'
@@ -78,7 +78,6 @@ export function DesktopAccount({
     teams: null,
     failure: '',
   })
-  const [scrollable, setScrollable] = useState(false)
   const info = useNativeViewport()
   const owner = current ? `${current.organizationId}:${current.id}` : ''
   const snapshot = data.owner === owner ? data : null
@@ -134,29 +133,6 @@ export function DesktopAccount({
     }
   }, [open, owner, current?.linkedPlayer?.id])
   useEffect(() => {
-    if (!open || !current) return
-    let active = true
-    const timer = setTimeout(() => {
-      const query = Taro.createSelectorQuery()
-      for (const selector of [
-        '.native-account-body',
-        '.native-account-mask >>> .native-account-body',
-        '.native-account-content',
-        '.native-account-mask >>> .native-account-content',
-      ])
-        query.select(selector).boundingClientRect()
-      query.exec((rects: Array<{ height: number } | null>) => {
-        const body = rects.slice(0, 2).find((r) => r?.height)
-        const content = rects.slice(2).find((r) => r?.height)
-        if (active && body && content) setScrollable(content.height > body.height + 1)
-      })
-    }, 60)
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
-  }, [open, current, data, info.windowHeight, info.windowWidth])
-  useEffect(() => {
     if (!open) return
     return holdNativeOverlay()
   }, [open])
@@ -165,7 +141,7 @@ export function DesktopAccount({
     close()
   }
   const status = info.statusBarHeight ?? 20
-  const menu = Taro.getMenuButtonBoundingClientRect()
+  const menu = useMemo(() => Taro.getMenuButtonBoundingClientRect(), [info.windowWidth, status])
   const unit = nativeWideWindow(info) ? 0.5 : info.windowWidth / 750
   const mailShift = Math.max(
     0,
@@ -199,7 +175,6 @@ export function DesktopAccount({
           }}
           onClose={() => {
             setOpen(false)
-            setScrollable(false)
             const action = afterClose.current
             afterClose.current = null
             if (action) Taro.nextTick(action)
@@ -233,7 +208,7 @@ export function DesktopAccount({
           {current ? (
             <ScrollView
               className="native-account-body"
-              scrollY={scrollable}
+              scrollY
               enhanced
               bounces={false}
               showScrollbar={false}
@@ -293,36 +268,36 @@ export function DesktopAccount({
                 </View>
                 <View className="native-account-roles">
                   <Text className="native-account-role-heading">我的身份</Text>
-                  {player && (
+                  {current.linkedPlayer && (
                     <Button
                       className="native-account-role-card native-account-role-card--player"
                       onClick={() =>
                         select(() => {
-                          void openPlayer(player.id)
+                          void openPlayer(current.linkedPlayer!.id)
                         })
                       }
                     >
                       <View className="native-account-role-cover">
                         <AccountBackdrop
-                          src={playerBackgroundUrl(player.coverUrl)}
+                          src={playerBackgroundUrl(player?.coverUrl)}
                           fallback={playerBackgroundUrl(null)}
                         />
                         <View className="native-account-role-cover__copy">
                           <NativePlayerFace
-                            playerId={player.id}
-                            name={player.displayName}
-                            avatarUrl={player.avatarUrl}
-                            portraitUrl={player.portraitUrl}
+                            playerId={current.linkedPlayer.id}
+                            name={player?.displayName || current.linkedPlayer.displayName}
+                            avatarUrl={player?.avatarUrl || current.linkedPlayer.avatarUrl || null}
+                            portraitUrl={player?.portraitUrl || null}
                             preferProvided
-                            loadPortrait
                           />
                           <View className="native-account-role-cover__name">
                             <Text>
-                              {player.displayName} · {player.team?.name ?? '球员'}
+                              {player?.displayName || current.linkedPlayer.displayName} ·{' '}
+                              {player?.team?.name ?? '球员'}
                             </Text>
                             <Text>
-                              {positionLabel(player.position)}
-                              {player.shirtNumber ? ` · ${player.shirtNumber}号` : ''}
+                              {positionLabel(player?.position || current.linkedPlayer.position)}
+                              {player?.shirtNumber ? ` · ${player.shirtNumber}号` : ''}
                             </Text>
                           </View>
                         </View>
@@ -330,9 +305,9 @@ export function DesktopAccount({
                       <View className="native-account-player-stats">
                         {(
                           [
-                            ['出场', player.stats.appearances],
-                            ['进球', player.stats.goals],
-                            ['助攻', player.stats.assists],
+                            ['出场', player?.stats.appearances ?? '—'],
+                            ['进球', player?.stats.goals ?? '—'],
+                            ['助攻', player?.stats.assists ?? '—'],
                           ] as const
                         ).map(([label, value]) => (
                           <View key={label}>
@@ -361,12 +336,13 @@ export function DesktopAccount({
                         </Text>
                       </View>
                     ))}
-                  {!player && roles.every((role) => ['STUDENT', 'PLAYER'].includes(role)) && (
-                    <View className="native-account-role-card">
-                      <Text>{roles.includes('PLAYER') ? '球员' : '学生'}</Text>
-                      <Text>{current.linkedPlayer?.displayName || '校园足球账号'}</Text>
-                    </View>
-                  )}
+                  {!current.linkedPlayer &&
+                    roles.every((role) => ['STUDENT', 'PLAYER'].includes(role)) && (
+                      <View className="native-account-role-card">
+                        <Text>{roles.includes('PLAYER') ? '球员' : '学生'}</Text>
+                        <Text>校园足球账号</Text>
+                      </View>
+                    )}
                   {teams && (
                     <View className="native-account-team">
                       <Text className="native-account-team__label">我的主队 · </Text>

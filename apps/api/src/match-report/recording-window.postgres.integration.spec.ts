@@ -11,7 +11,11 @@ import { PrismaClient } from '../generated/prisma/client'
 import { hashPassword } from '../auth/password'
 import { MatchReportService } from './match-report.service'
 import { TechnicalStatisticsService } from '../technical-statistics/technical-statistics.service'
-import type { ReportEventDto, ReportWorkspaceResponseDto } from './match-report.dto'
+import type {
+  ReportEventDto,
+  ReportOverviewItemDto,
+  ReportWorkspaceResponseDto,
+} from './match-report.dto'
 import { MatchClockService } from '../schedule/match-clock.service'
 import { ResultsService } from '../results/results.service'
 import { technicalTotals, type TechnicalOperation } from '@xiaoqiu/contracts'
@@ -358,6 +362,12 @@ test(
       ).body
       assert.equal(lateStart.startedAt, new Date(now).toISOString())
       assert.equal(lateStart.startSource, 'MANUAL')
+      const scheduleRow = async () => {
+        const { body } = await http.get('/api/public/schedule')
+          .set('x-organization-id', org.id).expect(200)
+        return body.schedule.find((item: { id: string }) => item.id === automatic.id)
+      }
+      assert.equal((await scheduleRow()).status, 'LIVE')
       const liveState = (data: Record<string, unknown>, actor = 0) =>
         http
           .post(`/api/matches/${automatic.id}/live-state`)
@@ -370,6 +380,9 @@ test(
       const automaticRow = await db.match.findUniqueOrThrow({ where: { id: automatic.id } })
       assert.equal(automaticRow.actualStartedAt, null)
       assert.equal(automaticRow.status, 'SCHEDULED')
+      const afterReset = await scheduleRow()
+      assert.equal(afterReset.status, 'SCHEDULED')
+      assert.equal(afterReset.livePhase, null)
       assert.equal(automaticRow.homeScore, null)
       assert.equal(automaticRow.confirmedReportVersion, null)
       await http
@@ -448,6 +461,16 @@ test(
       const reportAfterFinish = await read(automatic.id)
       assert.equal(reportAfterFinish.officialResult.homeScore, 1)
       assert.equal(reportAfterFinish.confirmedReportVersion, null)
+      const overviewRow = async () => {
+        const response = await http
+          .get('/api/match-reports/overview?tournamentId=' + tournament.id)
+          .set('authorization', tokens[0]!)
+          .expect(200)
+        return response.body.items.find((item: { matchId: string }) => item.matchId === automatic.id)
+      }
+      const unconfirmed = await overviewRow()
+      assert.equal(unconfirmed.recorded, false)
+      assert.equal(unconfirmed.pendingReason, '待确认赛果')
       assert.equal(await db.matchEvent.count({ where: { matchId: automatic.id, type: 'GOAL' } }), 1)
       const handoff = (
         await http
@@ -483,6 +506,9 @@ test(
         .send(finalReport)
         .expect(200)
       assert.equal(finalSave.body.inline.completed, true)
+      const confirmed = await overviewRow()
+      assert.equal(confirmed.recorded, true)
+      assert.equal(confirmed.pendingReason, null)
       const finalEvents = await db.matchEvent.findMany({ where: { matchId: automatic.id } })
       assert.deepEqual(
         finalEvents.map((item) => [item.type, item.playerId, item.minute]),
@@ -699,6 +725,28 @@ test(
       assert.equal(scoreOnly.inline.completed, false)
       assert.equal(scoreOnly.latest.fields.events[0].playerId, pendingGoal.playerId)
       assert.equal(scoreOnly.latest.fields.events[0].minute, '')
+      await db.roleAssignment.create({
+        data: {
+          organizationId: org.id,
+          userId: users[2]!.id,
+          role: 'MATCH_REPORTER',
+          scopeType: 'MATCH',
+          scopeId: semi1.id,
+        },
+      })
+      const scopedOverview = async () => {
+        const res = await http
+          .get('/api/match-reports/overview?tournamentId=' + tournament.id)
+          .set('authorization', tokens[2]!)
+          .expect(200)
+        const rows: ReportOverviewItemDto[] = res.body.items
+        assert.deepEqual(
+          rows.map((row) => row.matchId),
+          [semi1.id],
+        )
+        return rows[0]!
+      }
+      assert.equal((await scopedOverview()).pendingReason, '待补进球时间')
       assert.equal(await db.matchEvent.count({ where: { matchId: semi1.id } }), 0)
       const partial = await db.match.findUniqueOrThrow({ where: { id: final.id } })
       assert.deepEqual([partial.homeTeamId, partial.awayTeamId], [teams[0]!.id, null])
@@ -717,6 +765,9 @@ test(
         }).expect(200)
       ).body
       assert.equal(supplemented.inline.completed, true)
+      const completedOverview = await scopedOverview()
+      assert.equal(completedOverview.recorded, true)
+      assert.equal(completedOverview.pendingReason, null)
       assert.equal(await db.matchEvent.count({ where: { matchId: semi1.id } }), 1)
       const secondEditor = await begin(semi2.id)
       await writeSemi(semi2.id, command(secondEditor, 'CONFIRM_SCORE')).expect(400)

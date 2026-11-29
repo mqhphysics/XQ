@@ -107,13 +107,21 @@ export class ReportFieldsDto {
   @IsString()
   @Matches(/^$|^\d{1,2}$/)
   awayPenaltyScore!: string
-  @ApiPropertyOptional({ type: Number, minimum: 1, maximum: 30, description: '点球大战总轮次（默认 5）' })
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 1,
+    maximum: 30,
+    description: '点球大战总轮次（默认 5）',
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
   @Max(30)
   penaltyRounds?: number
-  @ApiPropertyOptional({ type: [ReportPenaltyKickDto], description: '点球大战逐轮结果与主罚球员明细' })
+  @ApiPropertyOptional({
+    type: [ReportPenaltyKickDto],
+    description: '点球大战逐轮结果与主罚球员明细',
+  })
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(60)
@@ -306,6 +314,12 @@ export class ReportOverviewItemDto {
   @ApiProperty({ type: Number, nullable: true }) homeScore!: number | null
   @ApiProperty({ type: Number, nullable: true }) awayScore!: number | null
   @ApiProperty({ description: '比分与进球事件、球员、时间对应完整；助攻选填' }) recorded!: boolean
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: '当前仍需补录或核对的具体信息',
+  })
+  pendingReason?: string | null
 }
 export class ReportOverviewResponseDto {
   @ApiProperty({ enum: [1] }) completionRuleVersion!: 1

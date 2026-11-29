@@ -12,6 +12,7 @@ import {
 import { refreshNativeCurrentUser } from './current-user.weapp'
 import { NativeLoadingRing } from '../../components/native-loading/index.weapp'
 import { invalidateNativeProductReads } from './product.repository'
+import { nativeMatchReportChanged } from './native-match-update'
 
 type Task = () => Promise<unknown>
 const RefreshContext = createContext<{
@@ -63,13 +64,16 @@ export function NativeRefreshScope({ active, children }: PropsWithChildren<{ act
   )
 }
 
-export const nativeMatchReportChanged = 'xiaoqiu:native-match-report-changed'
+export { nativeMatchReportChanged }
 export const nativeMediaRefreshEvent = 'xiaoqiu:native-media-refresh'
 
-export function useNativeRefreshTask(load: Task, refreshAfterReport = false) {
+export function useNativeRefreshTask(load: Task, refreshAfterReport: boolean | Task = false) {
   const tasks = useContext(RefreshContext)?.tasks
   const latest = useRef(load)
   latest.current = load
+  const afterReport = useRef(refreshAfterReport)
+  afterReport.current = refreshAfterReport
+  const listensToReports = Boolean(refreshAfterReport)
   useEffect(() => {
     if (!tasks) return
     const run = () => latest.current()
@@ -79,15 +83,16 @@ export function useNativeRefreshTask(load: Task, refreshAfterReport = false) {
     }
   }, [tasks])
   useEffect(() => {
-    if (!refreshAfterReport) return
+    if (!listensToReports) return
     const refresh = () => {
-      void latest.current().catch(() => {})
+      const run = typeof afterReport.current === 'function' ? afterReport.current : latest.current
+      void run().catch(() => {})
     }
     Taro.eventCenter.on(nativeMatchReportChanged, refresh)
     return () => {
       Taro.eventCenter.off(nativeMatchReportChanged, refresh)
     }
-  }, [refreshAfterReport])
+  }, [listensToReports])
 }
 
 export function NativeRefreshScroll(props: ComponentProps<typeof ScrollView>) {
@@ -100,7 +105,7 @@ export function NativeRefreshScroll(props: ComponentProps<typeof ScrollView>) {
       refresherTriggered={scope?.refreshing ?? false}
       refresherDefaultStyle="none"
       refresherThreshold={64}
-      refresherBackground="#f6f8f3"
+      refresherBackground="transparent"
       onRefresherRefresh={() => {
         void scope?.refresh()
       }}

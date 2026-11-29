@@ -2,7 +2,7 @@ import Taro from '@tarojs/taro'
 import { useRef } from 'react'
 import { NativeImageCropper } from '../../components/avatar-cropper/image.weapp'
 import { uploadDataUrlIfNeeded } from '../native-social/image-transfer.weapp'
-import { createClientActionId, productRepository, request } from '../product/product.repository'
+import { createClientActionId, request } from '../product/product.repository'
 import { readSession, saveSession } from '../product/session'
 import type { AuthUser } from '../product/product.types'
 import type { MediaAsset } from './repository.h5'
@@ -47,22 +47,17 @@ export function NativePersonalCoverEditor({
               : { dataUrl }),
           },
         })
-        if (readSession()?.accessToken !== owner.accessToken)
+        const current = readSession()
+        if (!current || current.accessToken !== owner.accessToken)
           throw new Error('账号已切换，请重新打开个人资料')
-        const [updated, presentation] = await Promise.all([
-          productRepository.getMe(),
-          request<{ backgroundUrl: string | null }>(
-            `/media-assets/users/${encodeURIComponent(userId)}/presentation`,
-          ),
-        ])
-        if (readSession()?.accessToken !== owner.accessToken)
-          throw new Error('账号已切换，请重新打开个人资料')
-        saveSession({ ...owner, user: updated })
-        onSaved(updated, presentation.backgroundUrl)
+        const pendingReview = asset.status === 'PENDING' || asset.visibility === 'HIDDEN'
+        const applied = asset.status === 'APPROVED' && asset.visibility === 'ACTIVE'
+        const updated = applied ? { ...current.user, coverUrl: asset.contentUrl } : current.user
+        if (applied) saveSession({ ...current, user: updated })
+        onSaved(updated, updated.coverUrl ?? null)
         onClose()
         void Taro.showToast({
-          title:
-            asset.status === 'PENDING' && !asset.awaitingReview ? '背景已提交审核' : '背景已更新',
+          title: pendingReview ? '背景已提交审核' : '背景已更新',
           icon: 'none',
         })
       }}

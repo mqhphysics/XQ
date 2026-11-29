@@ -1,4 +1,4 @@
-import { request } from '../product/product.repository'
+import { notifyAcceptedClock, request } from '../product/product.repository'
 import type { MatchClockSnapshot } from './clock.logic.weapp'
 import type { MatchLivePhase } from './live-status.logic'
 export const matchClockRepository = {
@@ -10,7 +10,7 @@ export const matchClockRepository = {
     request<MatchClockSnapshot>(`/matches/${encodeURIComponent(matchId)}/start`, {
       method: 'POST',
       data: { clientActionId },
-    }),
+    }).then((clock) => notifyAcceptedClock(matchId, clock)),
   updateLiveState: (
     matchId: string,
     data: {
@@ -27,5 +27,5 @@ export const matchClockRepository = {
     request<MatchClockSnapshot>(`/matches/${encodeURIComponent(matchId)}/live-state`, {
       method: 'POST',
       data,
-    }),
+    }).then((clock) => notifyAcceptedClock(matchId, clock, data)),
 }

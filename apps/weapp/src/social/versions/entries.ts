@@ -6,6 +6,15 @@ export interface ChangelogEntry {
 
 export const APP_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.9.17',
+    date: '2026-11-30',
+    highlights: [
+      '赛程及时同步开赛、取消与进球，录入入口和待补提示更清晰',
+      '淘汰图按小组完赛进度展示，赛事按新到旧排列',
+      '优化头像与背景裁剪、侧栏动效、加载指示和赛程日期栏',
+    ],
+  },
+  {
     version: '0.9.15',
     date: '2026-11-28',
     highlights: ['合并比赛录入入口，支持现场控制赛况、比分与进球，修复背景裁剪和详情页滚动，增加球队参赛沿革。'],

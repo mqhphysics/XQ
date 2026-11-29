@@ -6,7 +6,7 @@ import {
   createGuideTechnicalWorkspace,
 } from '../../recording/guide/guide.logic'
 import { readSession } from '../product/session'
-import { nativeMatchReportChanged } from '../product/native-refresh.weapp'
+import { notifyTechnicalGoalChange } from '../product/product.repository'
 import {
   technicalApi,
   technicalState,
@@ -71,14 +71,20 @@ export function useTechnicalRecorder(matchId: string) {
     if (alive.current) setBusy(true)
     let successful = false
     try {
-      const response = await technicalApi.append(
-        matchId,
-        server.current.version,
-        pending.current.slice(0, 100),
+      const batch = pending.current.slice(0, 100)
+      const operations = [...server.current.operations, ...batch]
+      const goal = (op: TechnicalOperation | undefined) =>
+        op?.kind === 'GOAL' ||
+        (op?.kind === 'COUNT' && op.metric === 'SHOT' && op.outcome === 'GOAL')
+      const scoreChanged = batch.some(
+        (op) =>
+          goal(op) ||
+          (op.kind === 'UNDO' && goal(operations.find((item) => item.id === op.targetId))),
       )
+      const response = await technicalApi.append(matchId, server.current.version, batch)
       if (!sameOwner()) return
       merge(response)
-      Taro.eventCenter.trigger(nativeMatchReportChanged)
+      if (scoreChanged) notifyTechnicalGoalChange(matchId)
       setError('')
       successful = true
       publish()

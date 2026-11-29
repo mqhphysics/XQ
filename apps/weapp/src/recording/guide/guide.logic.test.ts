@@ -28,6 +28,9 @@ test('reporter guide uses real match entities without simulated wording and adva
   assert.equal(state.status, 'LIVE')
   assert.equal(state.livePhase, 'FIRST_HALF')
   assert.equal(state.step, 1)
+  const unrecorded = reduceGuideMatch(state, { type: 'FINISH' })
+  assert.equal(unrecorded.homeScore, null)
+  assert.equal(unrecorded.awayScore, null)
 
   state = reduceGuideMatch(state, { type: 'SET_PHASE', phase: 'HALF_TIME' })
   assert.equal(state.livePhase, 'HALF_TIME')
@@ -39,6 +42,29 @@ test('reporter guide uses real match entities without simulated wording and adva
   state = reduceGuideMatch(state, { type: 'SET_STREAM', url: GUIDE_STREAM_URL })
   assert.equal(state.liveStreamUrl, GUIDE_STREAM_URL)
   assert.equal(state.step, 2)
+
+  state = reduceGuideMatch(state, { type: 'OPEN_TECH' })
+  assert.equal(state.completed, false)
+  state = reduceGuideMatch(state, {
+    type: 'SET_PHASE',
+    phase: 'SECOND_HALF',
+    nowIso: '2026-11-26T04:45:00Z',
+  })
+  const goals = [
+    { id: 'g1', side: 'HOME' as const, playerId: 'gh-7', occurredAt: '2026-11-26T04:46:00Z' },
+  ]
+  state = reduceGuideMatch(state, { type: 'TECH_GOALS', goals })
+  assert.equal(state.homeScore, 1)
+  assert.equal(state.events[0]?.minute, 31)
+  state = reduceGuideMatch(state, { type: 'TECH_GOALS', goals: [] })
+  assert.equal(state.homeScore, 0)
+  assert.equal(state.events.length, 0)
+  state = reduceGuideMatch(state, { type: 'TECH_GOALS', goals })
+  state = reduceGuideMatch(state, { type: 'FINISH' })
+  assert.equal(state.status, 'FINISHED')
+  assert.equal(state.completed, false)
+  assert.equal(createGuideReportWorkspace(state).latest?.fields.events[0]?.playerId, 'gh-7')
+  assert.equal(createGuideReportWorkspace(state).confirmedReportVersion, null)
 
   state = reduceGuideMatch(state, {
     type: 'APPLY_REPORT',
@@ -95,6 +121,5 @@ test('reporter guide uses real match entities without simulated wording and adva
   assert.equal(technical.canRecord, true)
   assert.equal(technical.teams.length, 2)
 
-  state = reduceGuideMatch(state, { type: 'OPEN_TECH' })
   assert.equal(state.completed, true)
 })

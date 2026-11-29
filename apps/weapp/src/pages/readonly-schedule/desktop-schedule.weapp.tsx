@@ -1,5 +1,5 @@
 import { Button, Picker, RootPortal, ScrollView, Switch, Text, View } from '@tarojs/components'
-import Taro, { useDidShow } from '@tarojs/taro'
+import Taro, { useDidHide, useDidShow } from '@tarojs/taro'
 import { useNativePanelVisible } from '../../components/native-navigation/panel-context.weapp'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNativeRefreshTask } from '../../features/product/native-refresh.weapp'
@@ -10,6 +10,7 @@ import {
   openNativeReporterGuidePage,
   reporterGuideEntryEvent,
   switchNativeSection,
+  useNativeDetailHistory,
 } from '../../features/native-navigation/index.weapp'
 import { NativeRefreshScroll } from '../../features/product/native-refresh.weapp'
 import { PublicShell } from '../../components/public-shell'
@@ -79,7 +80,7 @@ function buildScheduleData(response: PublicScheduleResponse, scopeKey: string): 
     ).replace(/小组([A-Z])/, '$1组')
   }
   return {
-    tournamentId: response.tournaments[0]?.id || '',
+    tournamentId: response.defaultTournamentId || response.tournaments[0]?.id || '',
     tournaments: response.tournaments,
     schedule: response.schedule,
     labels,
@@ -104,10 +105,12 @@ export default function NativeSchedulePage() {
       : [],
   )
   const sequence = useRef(0)
-  const load = useCallback(async () => {
+  const lastRead = useRef(0)
+  const load = useCallback(async (refresh = false) => {
     const ticket = ++sequence.current
+    lastRead.current = Date.now()
     try {
-      const response = await productRepository.getPublicSchedule(scope === 'all' ? undefined : scope)
+      const response = await productRepository.getPublicSchedule(scope === 'all' ? undefined : scope, refresh)
       if (ticket !== sequence.current) return
       if (!response.tournaments.length && !response.schedule.length) {
         throw Error('暂无已发布的正式赛事')
@@ -130,6 +133,29 @@ export default function NativeSchedulePage() {
     }
   }, [scope])
   useNativeRefreshTask(load, true)
+  const [shown, setShown] = useState(true)
+  useDidShow(() => setShown(true))
+  useDidHide(() => setShown(false))
+  const visible = useNativePanelVisible()
+  const detailOpen = useNativeDetailHistory().cursor >= 0
+  const matchesRef = useRef(state.data?.schedule)
+  matchesRef.current = state.data?.schedule
+  useEffect(() => {
+    if (!visible || !shown || detailOpen) return
+    if (lastRead.current && Date.now() - lastRead.current >= 30000) void load(true)
+    const timer = setInterval(() => {
+      const now = Date.now()
+      if (now - lastRead.current < 25000) return
+      const needsLiveData = matchesRef.current?.some((match) => {
+        if (match.status === 'LIVE') return true
+        if (match.status !== 'SCHEDULED' || !match.scheduledStartAt) return false
+        const minutes = (now - Date.parse(match.scheduledStartAt)) / 60000
+        return minutes >= -30 && minutes < 180
+      })
+      if (needsLiveData) void load(true)
+    }, 30000)
+    return () => clearInterval(timer)
+  }, [visible, shown, detailOpen, load])
   useEffect(() => {
     void load()
     const unsubscribe = subscribeProductUpdates(
@@ -156,7 +182,7 @@ export default function NativeSchedulePage() {
     <PublicShell active="schedule">
       {state.loading && !state.data && <DataState kind="loading" title="正在读取所有赛程" />}
       {state.error && !state.data && (
-        <DataState kind="error" title="赛程暂不可用" description={state.error} onRetry={load} />
+        <DataState kind="error" title="赛程暂不可用" description={state.error} onRetry={() => void load(true)} />
       )}
       {state.data && (
         <ScheduleContent

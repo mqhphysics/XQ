@@ -17,7 +17,12 @@ function bounded<T>(work: Promise<T>, label: string, ms = 8000): Promise<T> {
   })
 }
 
-/** Canvas 2D nodes also work inside the dialog's RootPortal/custom-component boundary. */
+function encodeCanvas(canvas: Taro.Canvas) {
+  if (typeof canvas.toDataURL !== 'function') return null
+  const data = canvas.toDataURL('image/jpeg', 0.9)
+  return /^data:image\/(?:jpeg|png);base64,.+/i.test(data) ? data : null
+}
+
 export async function exportNativeCrop(
   canvasId: string,
   path: string,
@@ -37,7 +42,11 @@ export async function exportNativeCrop(
     }),
     '准备图片',
     3000,
-  )
+  ).catch((issue: unknown) => {
+    // Nested RootPortals may hide the canvas node from a page-level selector on WeChat.
+    if (typeof Taro.createOffscreenCanvas !== 'function') throw issue
+    return Taro.createOffscreenCanvas({ type: '2d', ...output }) as Taro.Canvas
+  })
   canvas.width = output.width
   canvas.height = output.height
   const context = canvas.getContext('2d') as {
@@ -71,6 +80,12 @@ export async function exportNativeCrop(
     transform.imageHeight,
   )
   context.restore()
+  try {
+    const data = encodeCanvas(canvas)
+    if (data) return data
+  } catch {
+    // Older Canvas implementations export JPEG through canvasToTempFilePath.
+  }
   const file = await bounded(
     Taro.canvasToTempFilePath({
       canvas,

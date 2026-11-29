@@ -12,6 +12,8 @@ import {
   rememberTournamentId,
 } from './get-cache'
 import { bindGetCacheStore } from './get-cache-store'
+import type { MatchClockDto } from '../../../../../packages/api-client/src/generated'
+import { nativeMatchReportChanged, updateCachedSchedule } from './native-match-update'
 
 import { clearSession, leaveGuestMode, readSession, saveSession } from './session'
 import { prepareCompetitionSelection, scopeProductPath } from './tournament-scope'
@@ -95,9 +97,10 @@ export const productRepository = {
       `/public/tournaments/${encodeURIComponent(tournamentId)}/competition-data`,
     ),
 
-  getPublicSchedule: (tournamentId?: string) =>
+  getPublicSchedule: (tournamentId?: string, refresh = false) =>
     request<PublicScheduleResponse>(
       `/public/schedule${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`,
+      { refresh },
     ),
 
   getTeamDashboard: (teamId: string, tournamentId?: string) =>
@@ -499,6 +502,17 @@ export function invalidateNativeProductReads() {
   }
 }
 
+export function notifyAcceptedClock(matchId: string, clock: MatchClockDto, score?: { homeScore?: number; awayScore?: number }) {
+  updateCachedSchedule(productGetCache, nativeKey('/public/schedule', readSession()), matchId, clock, score)
+  Taro.eventCenter.trigger(nativeMatchReportChanged)
+  return clock
+}
+
+export function notifyTechnicalGoalChange(matchId: string) {
+  invalidateMutationScope(`/matches/${encodeURIComponent(matchId)}/technical-statistics`, false)
+  Taro.eventCenter.trigger(nativeMatchReportChanged)
+}
+
 bindGetCacheStore(productGetCache, { remember: rememberTournamentId, known: knownTournamentId })
 
 const inFlight = new Map<string, Promise<unknown>>()
@@ -752,6 +766,7 @@ function invalidateMutationScope(path: string, h5: boolean): void {
       [
         `/public/matches/${matchOp[1]!}`,
         `/public/matches/${id}`,
+        `/matches/${id}/report`,
         '/public/schedule',
         '/public/home',
         '/public/focus-matches',
@@ -811,7 +826,8 @@ async function revalidateGet<T>(
   h5: boolean,
   nativeGeneration?: number,
 ) {
-  if (inFlight.has(key)) return
+  const operationKey = h5 ? key : `${nativeGeneration}:${key}`
+  if (inFlight.has(operationKey)) return
   const cached = productGetCache.read<T>(key)
   const task = (async () => {
     const response = await apiRequest<T>({
@@ -823,13 +839,13 @@ async function revalidateGet<T>(
     if (!h5) {
       const currentNativeSession = readSession()
       if (
-        nativeGeneration !== nativeReadGeneration ||
         session?.accessToken !== currentNativeSession?.accessToken ||
         session?.user.organizationId !== currentNativeSession?.user.organizationId ||
         session?.user.id !== currentNativeSession?.user.id
       ) {
-        return cached?.data
+        throw new ProductApiError('账号已切换，请重新读取', 409)
       }
+      if (nativeGeneration !== nativeReadGeneration) return request<T>(path, options)
     }
     if (response.statusCode === 304 && cached) {
       productGetCache.put(key, cached.data, cached.etag)
@@ -845,11 +861,11 @@ async function revalidateGet<T>(
       response.statusCode,
     )
   })()
-  inFlight.set(key, task)
+  inFlight.set(operationKey, task)
   try {
     await task
   } finally {
-    inFlight.delete(key)
+    inFlight.delete(operationKey)
   }
 }
 

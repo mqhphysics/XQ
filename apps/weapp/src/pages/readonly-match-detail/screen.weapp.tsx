@@ -14,15 +14,7 @@ import {
 } from '../../components/native-navigation/content-pager.weapp'
 import { Button, Image, Text, Video, View } from '@tarojs/components'
 import Taro, { getCurrentInstance, useDidShow } from '@tarojs/taro'
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-} from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { PublicShell } from '../../components/public-shell'
 import { DataState } from '../../components/public-ui'
 import { TeamCrest, UserAvatar } from '../../components/product-ui'
@@ -215,12 +207,6 @@ export default function NativeMatchScreen({
   )
 }
 
-export interface MatchDetailGuideAdapter {
-  clockButtonId?: string
-  onClockDialogChange?: (open: boolean) => void
-  clockHandlers: NonNullable<ComponentProps<typeof NativeMatchClock>['guideHandlers']>
-}
-
 export function NativeMatchContent({
   match,
   onUpdated,
@@ -230,7 +216,7 @@ export function NativeMatchContent({
   match: MatchExperienceResponse
   onUpdated: (match: MatchExperienceResponse) => void
   onRefresh: () => Promise<void>
-  guide?: MatchDetailGuideAdapter
+  guide?: boolean
 }) {
   const guideMode = Boolean(guide)
   const defaultTab: 'events' | 'lineups' | 'ratings' =
@@ -277,30 +263,28 @@ export function NativeMatchContent({
               {statusBadge.blinking && <View className="native-live-dot" />}
               <Text>{statusBadge.label}</Text>
             </View>
-            {!guideMode && (
-              <NativeMatchClock
-                matchId={match.id}
-                initial={match.clock}
-                timerOnly
-                onChanged={(clock) => {
-                  setLiveClock(clock)
-                  const running = [
-                    'FIRST_HALF',
-                    'HALF_TIME',
-                    'SECOND_HALF',
-                    'PENALTY_SHOOTOUT',
-                    'FINISHED',
-                  ].includes(clock.phase)
-                  if (
-                    !guideMode &&
-                    ((match.status === 'SCHEDULED' && running) ||
-                      (match.status === 'LIVE' &&
-                        (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
-                  )
-                    void onRefresh()
-                }}
-              />
-            )}
+            <NativeMatchClock
+              matchId={match.id}
+              initial={match.clock}
+              timerOnly
+              onChanged={(clock) => {
+                setLiveClock(clock)
+                const running = [
+                  'FIRST_HALF',
+                  'HALF_TIME',
+                  'SECOND_HALF',
+                  'PENALTY_SHOOTOUT',
+                  'FINISHED',
+                ].includes(clock.phase)
+                if (
+                  !guideMode &&
+                  ((match.status === 'SCHEDULED' && running) ||
+                    (match.status === 'LIVE' &&
+                      (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
+                )
+                  void onRefresh()
+              }}
+            />
           </View>
           <Text className="native-match-meta__venue">{match.venue?.name || '场地待定'}</Text>
         </View>
@@ -335,34 +319,6 @@ export function NativeMatchContent({
           />
         </View>
         <Text className="native-match-kickoff">{knockoutMatchTime(match.scheduledStartAt)}</Text>
-        {guideMode && (
-          <NativeMatchClock
-            matchId={match.id}
-            initial={match.clock}
-            allowStart={guideMode}
-            allowLiveControls={guideMode}
-            controlButtonId={guide?.clockButtonId}
-            onDialogOpenChange={guide?.onClockDialogChange}
-            guideHandlers={guide?.clockHandlers}
-            onChanged={(clock) => {
-              setLiveClock(clock)
-              const running = [
-                'FIRST_HALF',
-                'HALF_TIME',
-                'SECOND_HALF',
-                'PENALTY_SHOOTOUT',
-                'FINISHED',
-              ].includes(clock.phase)
-              if (
-                !guideMode &&
-                ((match.status === 'SCHEDULED' && running) ||
-                  (match.status === 'LIVE' &&
-                    (clock.phase === 'FINISHED' || clock.phase === 'PENDING')))
-              )
-                void onRefresh()
-            }}
-          />
-        )}
         {match.statusReason && <Text className="native-match-reason">{match.statusReason}</Text>}
         {match.status === 'FINISHED' && match.resultStatus === 'LIVE_PREVIEW' && (
           <Text className="native-match-reason">

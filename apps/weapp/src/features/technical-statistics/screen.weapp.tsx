@@ -1,7 +1,7 @@
 import { Button, Picker, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { nativeBack } from '../native-navigation/index.weapp'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { DataState } from '../../components/public-ui'
 import { useNativePreferences } from '../../components/native-ui/preferences.weapp'
 import { useNativeRefreshTask } from '../product/native-refresh.weapp'
@@ -20,8 +20,19 @@ import { NativeTechnicalBoard } from './board.weapp'
 import { NativeMatchClock } from '../readonly-match/clock.weapp'
 import { NativeCornerIcon } from './corner-icon.weapp'
 import { nativeRecordingFinished } from './recording-events.weapp'
+import type { GuideAction } from '../../recording/guide/guide.logic'
 import './technical.weapp.scss'
-export function NativeTechnicalScreen({ matchId }: { matchId: string }) {
+export function NativeTechnicalScreen({
+  matchId,
+  guide,
+}: {
+  matchId: string
+  guide?: {
+    clockProps: Pick<ComponentProps<typeof NativeMatchClock>, 'initial' | 'guideHandlers'>
+    onFinished: () => Promise<void>
+    onGoals: (goals: Extract<GuideAction, { type: 'TECH_GOALS' }>['goals']) => void
+  }
+}) {
   const recorder = useTechnicalRecorder(matchId),
     { workspace, error, busy, unsynced } = recorder
   const [side, setSide] = useState(0),
@@ -35,6 +46,20 @@ export function NativeTechnicalScreen({ matchId }: { matchId: string }) {
     kind: 'primary' | 'secondary' | 'special' | 'undo'
   } | null>(null)
   useNativeRefreshTask(recorder.refresh)
+  useEffect(() => {
+    if (!guide || !workspace) return
+    const state = technicalState(workspace.operations)
+    guide.onGoals(
+      state.counts
+        .filter((op) => state.goals.has(op.id))
+        .map((op) => ({
+          id: op.id,
+          side: op.teamId === workspace.teams[0]?.id ? 'HOME' : 'AWAY',
+          occurredAt: op.occurredAt,
+          playerId: op.playerId || '',
+        })),
+    )
+  }, [guide?.onGoals, workspace?.operations])
   const derived = useMemo(() => {
     if (!workspace || mode === 'board') return null
     const team = workspace.teams[side] || workspace.teams[0]!
@@ -61,9 +86,16 @@ export function NativeTechnicalScreen({ matchId }: { matchId: string }) {
     await Taro.navigateBack()
     Taro.eventCenter.trigger(nativeRecordingFinished, matchId)
   }
-  const onFinished = matchId === 'guide-match-01' ? undefined : handoff
+  const onFinished = matchId === 'guide-match-01' ? guide?.onFinished : handoff
   if (mode === 'board')
-    return <NativeTechnicalBoard recorder={recorder} onMode={setMode} onFinished={onFinished} />
+    return (
+      <NativeTechnicalBoard
+        recorder={recorder}
+        onMode={setMode}
+        onFinished={onFinished}
+        guideClock={guide?.clockProps}
+      />
+    )
   const team = workspace.teams[side] || workspace.teams[0]!,
     state = derived!.state,
     row = (
@@ -135,7 +167,9 @@ export function NativeTechnicalScreen({ matchId }: { matchId: string }) {
         <Text>{workspace.teams.map((t) => t.shortName).join(' vs ')}</Text>
       </View>
       <NativeMatchClock
+        {...guide?.clockProps}
         matchId={matchId}
+        teamNames={workspace.teams.map((team) => team.name || team.shortName)}
         allowStart={workspace.canRecord}
         allowLiveControls={workspace.canRecord}
         beforeFinish={recorder.flush}

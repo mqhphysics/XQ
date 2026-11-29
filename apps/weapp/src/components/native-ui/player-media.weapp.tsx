@@ -123,17 +123,22 @@ export function NativePlayerMedia({
             })
             if (readSession()?.accessToken !== session.accessToken)
               throw Error('账号已切换，请重新打开')
-            await onSaved()
-            setPreview((old) => ({ ...old, [kind]: dataUrl }))
+            const pendingReview = asset.status === 'PENDING' || asset.visibility === 'HIDDEN'
+            if (asset.status === 'APPROVED' && asset.visibility === 'ACTIVE')
+              setPreview((old) => ({ ...old, [kind]: asset.contentUrl }))
             pending.current = null
             setKind(null)
-            void Taro.showToast({
-              title:
-                asset.status === 'PENDING' && !asset.awaitingReview
-                  ? '图片已提交审核'
-                  : '球员图片已更新',
-              icon: 'none',
-            })
+            try {
+              await onSaved()
+              if (readSession()?.accessToken === session.accessToken)
+                void Taro.showToast({
+                  title: pendingReview ? '图片已提交审核' : '球员图片已更新',
+                  icon: 'none',
+                })
+            } catch {
+              if (readSession()?.accessToken === session.accessToken)
+                void Taro.showToast({ title: '图片已提交，资料暂未刷新', icon: 'none' })
+            }
           }}
         />
       )}

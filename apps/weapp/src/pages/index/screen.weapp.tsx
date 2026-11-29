@@ -231,7 +231,7 @@ export default function NativeHomeScreen() {
   useNativeRefreshTask(async () => {
     await Promise.all([load(), refreshFeed(), refreshFocus()])
     if (searchMode && query.trim()) await search(query, category)
-  }, true)
+  }, () => Promise.all([load(), refreshFocus()]))
   useEffect(() => {
     const published = (post: PostSummary) => {
       setFeed((current) =>
@@ -744,7 +744,7 @@ export default function NativeHomeScreen() {
   )
 }
 function FocusCard({ match, tournamentName }: { match: NativeFocusMatch; tournamentName: string }) {
-  const scored = match.homeScore !== null && match.awayScore !== null
+  const scored = match.status === 'LIVE' || (match.homeScore !== null && match.awayScore !== null)
   return (
     <Button
       hoverClass="native-press"

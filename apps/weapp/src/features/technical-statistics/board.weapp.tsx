@@ -1,6 +1,6 @@
 import { Button, ScrollView, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativePlayerPortrait } from '../../components/native-ui/match-lineups.weapp'
 import { readSession } from '../product/session'
@@ -60,10 +60,14 @@ export function NativeTechnicalBoard({
   recorder,
   onMode,
   onFinished,
+  guideClock,
 }: {
   recorder: Recorder
   onMode: (mode: 'live' | 'summary') => void
   onFinished?: (() => Promise<void>) | undefined
+  guideClock?:
+    | Pick<ComponentProps<typeof NativeMatchClock>, 'initial' | 'guideHandlers'>
+    | undefined
 }) {
   const { workspace, error, busy, unsynced } = recorder
   const user = readSession()?.user,
@@ -203,7 +207,9 @@ export function NativeTechnicalBoard({
       </View>
       <View className="native-record-match-controls">
         <NativeMatchClock
+          {...guideClock}
           matchId={workspace!.matchId}
+          teamNames={workspace!.teams.map((team) => team.name || team.shortName)}
           allowStart={workspace!.canRecord}
           allowLiveControls={workspace!.canRecord}
           beforeFinish={recorder.flush}

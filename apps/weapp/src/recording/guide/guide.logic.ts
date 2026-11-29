@@ -62,30 +62,30 @@ export const GUIDE_STEPS: GuideStepMeta[] = [
   {
     index: 0,
     badge: '信息录入引导 · 2/5',
-    title: '点击「比赛开始」确认开赛',
-    hint: '点按高亮「比赛开始」，在弹窗中点击「确认比赛开始」即可开始比赛计时。',
+    title: '确认比赛开始',
+    hint: '打开顶部「比赛录入」，在弹窗中点「比赛开始」按哨声计时。',
     target: 'start',
   },
   {
     index: 1,
     badge: '信息录入引导 · 3/5',
-    title: '切换赛况阶段与设置直播',
-    hint: '开赛后点击「赛况与直播」，可切换上半场 / 中场 / 下半场 / 点球阶段并保存直播网址。',
+    title: '调整比赛阶段',
+    hint: '在「比赛录入」中点中场休息或下半场，也可以调整比分与直播设置。',
     target: 'stream',
   },
   {
     index: 2,
     badge: '信息录入引导 · 4/5',
-    title: '打开「录入信息」提交赛果',
-    hint: '点击顶部高亮「录入信息」弹出录入窗口，填写比分、点球或事件后点击「已完赛 · 确认赛果」。',
-    target: 'report',
+    title: '进入详细统计',
+    hint: '打开「比赛录入」后点「详细统计」，选择球员即可记录射门、进球和角球。',
+    target: 'tech_stats',
   },
   {
     index: 3,
     badge: '信息录入引导 · 5/5',
-    title: '进入「技术统计」记录数据',
-    hint: '点击顶部高亮「技术统计」，可在赛中或赛后记录射门、过人、抢断、扑救与角球。',
-    target: 'tech_stats',
+    title: '完赛并确认赛果',
+    hint: '终场时在「赛况与比分」中点「比赛结束」，核对带入的比分和事件并确认赛果。',
+    target: 'report',
   },
 ]
 
@@ -169,6 +169,12 @@ export type GuideAction =
     }
   | { type: 'SET_REVIEWS'; reviews: MatchExperienceResponse['reviews'] }
   | { type: 'OPEN_TECH' }
+  | { type: 'SET_SCORE'; home: number; away: number }
+  | { type: 'FINISH' }
+  | {
+      type: 'TECH_GOALS'
+      goals: { id: string; side: 'HOME' | 'AWAY'; playerId: string; occurredAt: string }[]
+    }
   | { type: 'RESET' }
 
 function parseNum(value: string): number | null {
@@ -200,6 +206,7 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
         startedAt: null,
         phaseUpdatedAt: null,
         phaseChanged: false,
+        step: 0,
       }
     case 'SET_PHASE': {
       const now = action.nowIso ?? new Date().toISOString()
@@ -216,6 +223,13 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
       return {
         ...state,
         startedAt: action.startedAt,
+        status: 'LIVE',
+        livePhase: state.livePhase || 'FIRST_HALF',
+        phaseUpdatedAt:
+          !state.livePhase || state.livePhase === 'FIRST_HALF'
+            ? action.startedAt
+            : state.phaseUpdatedAt,
+        step: Math.max(1, state.step),
       }
     case 'SET_STREAM':
       return {
@@ -227,6 +241,53 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
       return state.step === 1 && (state.phaseChanged || Boolean(state.liveStreamUrl))
         ? { ...state, step: 2 }
         : state
+    case 'SET_SCORE':
+      return { ...state, homeScore: action.home, awayScore: action.away }
+    case 'FINISH':
+      return {
+        ...state,
+        status: 'FINISHED',
+        livePhase: null,
+        liveStreamUrl: null,
+        step: 3,
+      }
+    case 'TECH_GOALS': {
+      if (
+        state.status !== 'LIVE' ||
+        (state.livePhase !== 'FIRST_HALF' && state.livePhase !== 'SECOND_HALF')
+      )
+        return state
+      const previous = state.events.filter((event) => event.id.startsWith('guide-tech-'))
+      const goals = action.goals.map((goal): GuideEventItem => {
+        const id = 'guide-tech-' + goal.id
+        const saved = previous.find((event) => event.id === id)
+        if (saved) return saved
+        const second = state.livePhase === 'SECOND_HALF'
+        const start = Date.parse(
+          (second ? state.phaseUpdatedAt : state.startedAt) ?? goal.occurredAt,
+        )
+        const elapsed = Math.max(1, Math.ceil((Date.parse(goal.occurredAt) - start) / 60000))
+        return {
+          id,
+          side: goal.side,
+          kind: 'GOAL',
+          minute: Math.min(120, (second ? 30 : 0) + elapsed),
+          addedMinute: null,
+          playerId: goal.playerId,
+          relatedPlayerId: '',
+        }
+      })
+      const delta = (side: 'HOME' | 'AWAY') =>
+        goals.filter((e) => e.side === side).length - previous.filter((e) => e.side === side).length
+      if (goals.length === previous.length && goals.every((goal, i) => goal === previous[i]))
+        return state
+      return {
+        ...state,
+        homeScore: Math.max(0, (state.homeScore ?? 0) + delta('HOME')),
+        awayScore: Math.max(0, (state.awayScore ?? 0) + delta('AWAY')),
+        events: [...state.events.filter((e) => !e.id.startsWith('guide-tech-')), ...goals],
+      }
+    }
     case 'APPLY_REPORT': {
       const finished = action.action === 'CONFIRM_SCORE' || action.action === 'CONFIRM'
       const events: GuideEventItem[] = action.fields.events.map((ev, index) => ({
@@ -268,6 +329,7 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
           Boolean(action.starters.HOME.length || action.starters.AWAY.length),
         events,
         step: finished ? Math.max(state.step, 3) : state.step,
+        completed: finished,
       }
     }
     case 'SET_REVIEWS':
@@ -278,8 +340,7 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
     case 'OPEN_TECH':
       return {
         ...state,
-        step: GUIDE_STEPS.length - 1,
-        completed: true,
+        step: state.status === 'LIVE' ? GUIDE_STEPS.length - 1 : state.step,
       }
   }
 }
@@ -288,6 +349,9 @@ export function createGuideClockSnapshot(state: GuideMatchState): MatchClockSnap
   const scheduled = state.scheduledStartAt
   const now = new Date().toISOString()
   const running = state.status === 'LIVE'
+  const elapsed = (since: string | null) =>
+    since && running ? Math.max(0, Math.floor((Date.parse(now) - Date.parse(since)) / 1000)) : 0
+  const phaseElapsed = elapsed(state.phaseUpdatedAt || state.startedAt)
   const phase: MatchClockSnapshot['phase'] =
     state.status === 'FINISHED'
       ? 'FINISHED'
@@ -307,8 +371,15 @@ export function createGuideClockSnapshot(state: GuideMatchState): MatchClockSnap
     periodMinutes: 30,
     intervalMinutes: 10,
     periods: 2,
-    elapsedSeconds: running ? 320 : 0,
-    phaseElapsedSeconds: running ? 320 : 0,
+    elapsedSeconds:
+      state.livePhase === 'SECOND_HALF'
+        ? 1800 + phaseElapsed
+        : state.livePhase === 'HALF_TIME'
+          ? 1800
+          : state.livePhase === 'PENALTY_SHOOTOUT'
+            ? 3600
+            : elapsed(state.startedAt),
+    phaseElapsedSeconds: phaseElapsed,
     expectedEndAt: null,
     halfTimeStartsAt: null,
     secondHalfStartsAt: null,
@@ -482,7 +553,7 @@ export function createGuideReportWorkspace(state: GuideMatchState): ReportWorksp
     inline: {
       canStart: true,
       editor: true,
-      completed: state.status === 'FINISHED',
+      completed: state.completed,
       changeRequested: false,
     },
     editorToken: 'guide-local-editor-token',
@@ -492,7 +563,7 @@ export function createGuideReportWorkspace(state: GuideMatchState): ReportWorksp
     ruleVersionId: 'guide-rule-v1',
     isKnockout: true,
     reportVersion: 1,
-    confirmedReportVersion: state.status === 'FINISHED' ? 1 : null,
+    confirmedReportVersion: state.completed ? 1 : null,
     homeTeam: {
       id: 'guide-team-home',
       name: '晓球一队',

@@ -4,6 +4,7 @@ export type ReporterMatchState = {
   homeScore: number | null
   awayScore: number | null
   recordingComplete?: boolean
+  pendingReason?: string | null | undefined
   homeTeam?: { id?: string; shortName?: string; name: string } | null
   awayTeam?: { id?: string; shortName?: string; name: string } | null
 }
@@ -18,8 +19,9 @@ export function reporterMatchKind(match: ReporterMatchState) {
 }
 export function reporterMatchLabel(match: ReporterMatchState) {
   const kind = reporterMatchKind(match)
+  if (kind === 'pending' && match.pendingReason) return match.pendingReason
   if (kind === 'pending' && match.homeScore !== null && match.awayScore !== null)
-    return '已结束 · 待补事件'
+    return '已结束 · 已有比分'
   return {
     live: '进行中',
     pending: '已结束 · 待录入',
@@ -102,19 +104,14 @@ export function reporterTournamentTag(tournamentName: string, multipleCups: bool
   return `${cup}${genderMatch}`.trim()
 }
 
-export function sortReporterMatches<T extends ReporterMatchState>(matches: T[]) {
-  const rank = { live: 0, pending: 1, upcoming: 2, recorded: 3, inactive: 4 }
-  const isTbd = (m: ReporterMatchState) =>
-    (m.homeTeam !== undefined || m.awayTeam !== undefined) && (!m.homeTeam || !m.awayTeam)
+export function sortReporterMatches<T extends ReporterMatchState>(matches: T[], now = Date.now()) {
   return [...matches].sort((a, b) => {
-    const tbdDiff = Number(isTbd(a)) - Number(isTbd(b))
-    if (tbdDiff) return tbdDiff
-    const type = reporterMatchKind(a),
-      other = reporterMatchKind(b),
-      group = rank[type] - rank[other]
-    if (group) return group
-    if (!a.scheduledStartAt) return b.scheduledStartAt ? 1 : 0
-    if (!b.scheduledStartAt) return -1
-    return Date.parse(b.scheduledStartAt) - Date.parse(a.scheduledStartAt)
+    const liveFirst = Number(b.status === 'LIVE') - Number(a.status === 'LIVE')
+    if (liveFirst) return liveFirst
+    const left = Date.parse(a.scheduledStartAt ?? '')
+    const right = Date.parse(b.scheduledStartAt ?? '')
+    if (!Number.isFinite(left)) return Number.isFinite(right) ? 1 : 0
+    if (!Number.isFinite(right)) return -1
+    return Math.abs(left - now) - Math.abs(right - now) || right - left
   })
 }

@@ -1,10 +1,13 @@
-import { Button, RootPortal, Text, View } from '@tarojs/components'
-import Taro, { useDidShow } from '@tarojs/taro'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, PageMeta, RootPortal, Text, View } from '@tarojs/components'
+import Taro from '@tarojs/taro'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PublicShell } from '../../components/public-shell'
 import { NativeBackGuard } from '../../components/native-navigation/native-back-guard.weapp'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeMatchReportDialog } from '../../features/match-report/editor.weapp'
+import { NativeTechnicalScreen } from '../../features/technical-statistics/screen.weapp'
+import { NativeMatchClock } from '../../features/readonly-match/clock.weapp'
+import { useNativeBackLayer } from '../../features/native-navigation/leave-guard.weapp'
 import { NativeMatchContent } from '../../pages/readonly-match-detail/screen.weapp'
 import '../../features/technical-statistics/entry.weapp.scss'
 import '../../features/getting-started/spotlight.weapp.scss'
@@ -12,6 +15,7 @@ import '../../pages/readonly-match-detail/index.weapp.scss'
 import {
   GUIDE_MATCH_ID,
   GUIDE_STEPS,
+  type GuideAction,
   GUIDE_TECHNICAL_STORAGE_KEY,
   createGuideMatchExperience,
   createGuideReportWorkspace,
@@ -46,14 +50,8 @@ export default function NativeReporterGuidePage() {
   const [spotlightDismissed, setSpotlightDismissed] = useState(false)
   const [targetBox, setTargetBox] = useState<Box | null>(null)
   const [windowInfo, setWindowInfo] = useState(() => Taro.getWindowInfo())
-  const navigatedTechRef = useRef(false)
-
-  useDidShow(() => {
-    if (navigatedTechRef.current) {
-      navigatedTechRef.current = false
-      setCompletionModalOpen(true)
-    }
-  })
+  const [techOpen, setTechOpen] = useState(false)
+  const [clockRequest, setClockRequest] = useState(0)
 
   const dispatch = useCallback((action: Parameters<typeof reduceGuideMatch>[1]) => {
     setState((prev) => reduceGuideMatch(prev, action))
@@ -63,13 +61,9 @@ export default function NativeReporterGuidePage() {
   const guideWorkspace = useMemo(() => createGuideReportWorkspace(state), [state])
   const stepMeta = GUIDE_STEPS[state.step] ?? GUIDE_STEPS[0]!
 
-  const targetSelector = useMemo(() => {
-    if (stepMeta.target === 'start' || stepMeta.target === 'stream') return '#guide-target-clock'
-    if (stepMeta.target === 'tech_stats') return '#guide-target-tech'
-    return '#guide-target-report'
-  }, [stepMeta.target])
+  const targetSelector = '#guide-target-record'
 
-  const modalOpen = clockModalOpen || reportOpen || completionModalOpen
+  const modalOpen = clockModalOpen || reportOpen || techOpen || completionModalOpen
   const spotlightVisible = !state.completed && !modalOpen && !spotlightDismissed
 
   useEffect(() => {
@@ -87,12 +81,12 @@ export default function NativeReporterGuidePage() {
     const inWindow = (rect: Box | null | undefined): rect is Box =>
       Boolean(
         rect &&
-          rect.width > 0 &&
-          rect.height > 0 &&
-          rect.left > -2 &&
-          rect.left + rect.width < w + 2 &&
-          rect.top > 12 &&
-          rect.top + rect.height < h - 12,
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.left > -2 &&
+        rect.left + rect.width < w + 2 &&
+        rect.top > 12 &&
+        rect.top + rect.height < h - 12,
       )
     const measure = () => {
       if (!alive) return
@@ -130,6 +124,8 @@ export default function NativeReporterGuidePage() {
 
   const clockHandlers = useMemo(
     () => ({
+      score: [state.homeScore, state.awayScore] as const,
+      onScore: (home: number, away: number) => dispatch({ type: 'SET_SCORE', home, away }),
       onStart: () => {
         const next = reduceGuideMatch(state, { type: 'START_MATCH' })
         setState(next)
@@ -156,7 +152,7 @@ export default function NativeReporterGuidePage() {
         return createGuideMatchExperience(next).clock!
       },
     }),
-    [state],
+    [state, dispatch],
   )
 
   const handleReplayGuide = () => {
@@ -165,22 +161,54 @@ export default function NativeReporterGuidePage() {
     } catch {
       /* ignore local storage cleanup failure */
     }
-    navigatedTechRef.current = false
+    setTechOpen(false)
+    setClockRequest(0)
     setCompletionModalOpen(false)
     setSpotlightDismissed(false)
     dispatch({ type: 'RESET' })
   }
 
+  useEffect(() => {
+    Taro.removeStorageSync(GUIDE_TECHNICAL_STORAGE_KEY)
+  }, [])
+  useNativeBackLayer(async () => {
+    setTechOpen(false)
+    return true
+  }, techOpen)
   const handleTechClick = () => {
-    navigatedTechRef.current = true
+    setClockRequest(0)
     dispatch({ type: 'OPEN_TECH' })
-    void Taro.navigateTo({
-      url: `/recording/technical/index?matchId=${GUIDE_MATCH_ID}`,
-    }).catch(() => {
-      navigatedTechRef.current = false
-      setCompletionModalOpen(true)
-    })
+    setTechOpen(true)
   }
+  const handleFinish = async () => {
+    dispatch({ type: 'FINISH' })
+    setTechOpen(false)
+    setClockModalOpen(false)
+    setReportOpen(true)
+  }
+  const onGoals = useCallback(
+    (goals: Extract<GuideAction, { type: 'TECH_GOALS' }>['goals']) =>
+      dispatch({ type: 'TECH_GOALS', goals }),
+    [dispatch],
+  )
+  const guideClock = { initial: guideMatch.clock, guideHandlers: clockHandlers }
+  if (techOpen)
+    return (
+      <>
+        <PageMeta pageStyle="height:100%;overflow:hidden;" />
+        <PublicShell active="schedule" showBack nativeWorkbench>
+          <NativeTechnicalScreen
+            matchId={GUIDE_MATCH_ID}
+            guide={{
+              clockProps: guideClock,
+              onFinished: handleFinish,
+              onGoals,
+            }}
+          />
+        </PublicShell>
+        <NativeBackGuard />
+      </>
+    )
 
   const w = windowInfo.windowWidth || 375
   const h = windowInfo.windowHeight || 760
@@ -212,21 +240,37 @@ export default function NativeReporterGuidePage() {
         nativeBackActions={
           <View className="native-recording-tools">
             <Button
-              id="guide-target-report"
+              id="guide-target-record"
               className="native-recording-tool"
-              onClick={() => setReportOpen(true)}
+              onClick={() =>
+                state.status === 'FINISHED' ? setReportOpen(true) : setClockRequest((n) => n + 1)
+              }
             >
               <View className="native-recording-tool__pen" aria-hidden />
-              <Text>录入信息</Text>
+              <Text>{state.status === 'FINISHED' ? '录入赛果' : '比赛录入'}</Text>
             </Button>
-            <Button
-              id="guide-target-tech"
-              className="native-recording-tool"
-              onClick={handleTechClick}
-            >
-              <View className="native-recording-tool__stats" aria-hidden />
-              <Text>技术统计</Text>
-            </Button>
+            {state.status !== 'FINISHED' && (
+              <NativeMatchClock
+                {...guideClock}
+                matchId={GUIDE_MATCH_ID}
+                teamNames={[
+                  guideMatch.homeTeam?.name || '待定',
+                  guideMatch.awayTeam?.name || '待定',
+                ]}
+                allowStart
+                allowLiveControls
+                openRequest={clockRequest}
+                onOpenTechnical={handleTechClick}
+                onFinished={handleFinish}
+                onDialogOpenChange={(open) => {
+                  setClockModalOpen(open)
+                  if (!open) {
+                    setClockRequest(0)
+                    dispatch({ type: 'ADVANCE_FROM_CLOCK' })
+                  }
+                }}
+              />
+            )}
           </View>
         }
       >
@@ -239,16 +283,7 @@ export default function NativeReporterGuidePage() {
             }
           }}
           onRefresh={async () => {}}
-          guide={{
-            clockButtonId: 'guide-target-clock',
-            onClockDialogChange: (open) => {
-              setClockModalOpen(open)
-              if (!open) dispatch({ type: 'ADVANCE_FROM_CLOCK' })
-            },
-            clockHandlers: clockHandlers as NonNullable<
-              Parameters<typeof NativeMatchContent>[0]['guide']
-            >['clockHandlers'],
-          }}
+          guide
         />
         {state.completed && (
           <View className="native-reporter-guide__summary">
@@ -330,8 +365,9 @@ export default function NativeReporterGuidePage() {
               fields,
               starters,
             })
+            if (action === 'CONFIRM_SCORE' || action === 'CONFIRM') setCompletionModalOpen(true)
             void Taro.showToast({
-              title: action === 'CONFIRM_SCORE' ? '赛果已确认，请继续体验技术统计' : '信息已暂存',
+              title: action === 'CONFIRM_SCORE' ? '赛果已确认' : '信息已暂存',
               icon: 'none',
             })
           }}

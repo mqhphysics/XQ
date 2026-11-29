@@ -14,23 +14,53 @@
 }
 .native-report-score-row,
 .native-report-penalty {
-  display: flex;
-  gap: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 160px) 32px minmax(0, 160px);
+  justify-content: center;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 8px;
+  width: 100%;
 }
 .native-report-penalty {
-  margin-top: 18px;
+  margin-top: 8px;
 }
-.native-report-score-row > view {
-  flex: 1;
-  min-width: 0;
+.native-report-penalty-label {
+  display: block;
+  margin-top: 20px;
   text-align: center;
+  font-size: 24px;
+  color: #576a59;
 }
-.native-report-score-row .native-num-combo {
-  margin-top: 14px;
-}
-.native-report-penalty .native-num-combo {
-  flex: 1;
+.native-report-score-slot {
   min-width: 0;
+}
+.native-report-score-home {
+  grid-column: 1;
+}
+.native-report-score-away {
+  grid-column: 3;
+}
+.native-report-score-name {
+  grid-row: 1;
+  align-self: end;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 27px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.native-report-score-separator {
+  grid-column: 2;
+  justify-self: center;
+}
+.native-report-score-row .native-report-score-slot,
+.native-report-score-row .native-report-score-separator {
+  grid-row: 2;
+}
+.native-report-penalty .native-report-score-slot,
+.native-report-penalty .native-report-score-separator {
+  grid-row: 1;
 }
 .native-num-combo {
   display: flex;
@@ -84,29 +114,14 @@
 .native-num-combo__trigger .native-select__chevron {
   margin: -6px 0 0;
 }
-.native-num-combo--required {
+.native-report-penalty--required .native-score-wheel,
+.native-report-penalty--tied .native-score-wheel {
   border-color: #c98b4c;
   background: #fffaf0;
 }
-.native-num-combo--required .native-num-combo__trigger {
-  border-left-color: #ebd6ba;
-  background: #fdf2df;
-}
-.native-num-combo--valid {
+.native-report-penalty--valid .native-score-wheel {
   border-color: #2f7d4f;
   background: #edf7f0;
-}
-.native-num-combo--valid .native-num-combo__input.native-num-combo__input {
-  color: #1f5434;
-  font-weight: 700;
-}
-.native-num-combo--valid .native-num-combo__trigger {
-  border-left-color: #bde0ca;
-  background: #dfeee4;
-}
-.native-num-combo--valid .native-select__chevron {
-  border-right-color: #23633c;
-  border-bottom-color: #23633c;
 }
 .native-report-dialog .native-dialog__footer .native-button {
   flex: 1;

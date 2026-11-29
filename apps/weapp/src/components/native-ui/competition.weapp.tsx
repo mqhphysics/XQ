@@ -2,7 +2,7 @@ import { Button, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNativeRefreshTask } from '../../features/product/native-refresh.weapp'
-import { loadCompetition, peekCompetition } from '../../features/product/product.repository'
+import { loadCompetition, peekCompetition, subscribeProductUpdates } from '../../features/product/product.repository'
 import type { CompetitionDataResponse } from '../../features/product/product.types'
 import { NativeDialog } from './index.weapp'
 import { campusRepository } from '../../features/campus/campus.repository.h5'
@@ -53,6 +53,14 @@ export function useNativeCompetition({ viewerDefault = false }: { viewerDefault?
     }
   }, [])
   useNativeRefreshTask(() => load(), true)
+  useEffect(() => subscribeProductUpdates(
+    (path) => !!requested.current && path === `/public/tournaments/${encodeURIComponent(requested.current)}/competition-data`,
+    () => {
+      const fresh = peekCompetition(requested.current)
+      if (fresh && fresh.tournament.id === requested.current)
+        setState({ phase: 'ready', data: fresh })
+    },
+  ), [])
   useEffect(() => {
     if (viewerDefault && !routeId && initialized.current !== owner) {
       setState({ phase: 'loading' })

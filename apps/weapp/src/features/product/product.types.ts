@@ -246,6 +246,7 @@ export interface PlayerStats {
 }
 
 export interface CompetitionDataResponse {
+  resultsMode?: 'OFFICIAL' | 'DEMO'
   qualification?: {
     points: { win: number; draw: number; loss: number }
     qualifiersPerGroup?: 1 | 2
@@ -687,6 +688,7 @@ export interface PublicScheduleTournament {
 }
 
 export interface PublicScheduleResponse {
+  defaultTournamentId?: string | null
   tournaments: PublicScheduleTournament[]
   schedule: MatchSummary[]
   updatedAt: string

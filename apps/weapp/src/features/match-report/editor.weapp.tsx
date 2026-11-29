@@ -1,7 +1,7 @@
 import { nativeMatchReportChanged } from '../product/native-refresh.weapp'
 import { Button, Input, Picker, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { WriteMatchReportDto } from '../../../../../packages/api-client/src/generated/index'
 import { DataState } from '../../components/public-ui'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
@@ -32,6 +32,7 @@ import {
   togglePenaltyKick,
 } from './form.logic'
 import { NativeOfficialSheetSection } from './official-sheet.weapp'
+import { NativeScoreWheel } from '../../components/native-ui/score-wheel.weapp'
 import './editor.weapp.scss'
 
 const STARTER_FORMATIONS = [
@@ -180,7 +181,6 @@ function NumericComboInput({
   placeholder,
   disabled = false,
   allowClear = true,
-  variant = 'default',
   onChange,
 }: {
   id: string
@@ -190,7 +190,6 @@ function NumericComboInput({
   placeholder: string
   disabled?: boolean
   allowClear?: boolean
-  variant?: 'default' | 'required' | 'valid'
   onChange: (next: string) => void
 }) {
   const options = useMemo(() => {
@@ -201,9 +200,7 @@ function NumericComboInput({
   const pickerIndex =
     value !== '' && /^\d+$/.test(value) ? Math.min(maxNumber, Math.max(0, Number(value))) : 0
   return (
-    <View
-      className={`native-num-combo${variant === 'required' ? ' native-num-combo--required' : variant === 'valid' ? ' native-num-combo--valid' : ''}`}
-    >
+    <View className="native-num-combo">
       <Input
         id={id}
         className="native-num-combo__input"
@@ -259,10 +256,8 @@ function initial(match: MatchExperienceResponse, ws: ReportWorkspace): ReportFie
   const homeScore = ws.officialResult.homeScore ?? match.homeScore
   const awayScore = ws.officialResult.awayScore ?? match.awayScore
   const fields: ReportFields = {
-    homeScore:
-      liveScoreKnown && homeScore !== null ? String(homeScore) : (f?.homeScore ?? ''),
-    awayScore:
-      liveScoreKnown && awayScore !== null ? String(awayScore) : (f?.awayScore ?? ''),
+    homeScore: liveScoreKnown && homeScore !== null ? String(homeScore) : (f?.homeScore ?? ''),
+    awayScore: liveScoreKnown && awayScore !== null ? String(awayScore) : (f?.awayScore ?? ''),
     homePenaltyScore:
       f?.homePenaltyScore ??
       (match.homePenaltyScore === null ? '' : String(match.homePenaltyScore)),
@@ -666,47 +661,51 @@ export function NativeMatchReportDialog({
         <View className="native-report-form">
           <View className="native-report-score-row">
             {(['HOME', 'AWAY'] as const).map((side) => (
-              <View key={side}>
-                <Text>{side === 'HOME' ? workspace.homeTeam.name : workspace.awayTeam.name}</Text>
-                <NumericComboInput
-                  id={`report-score-${side.toLowerCase()}`}
-                  value={side === 'HOME' ? fields.homeScore : fields.awayScore}
-                  maxLength={2}
-                  maxNumber={30}
-                  placeholder="比分"
-                  disabled={busy || waiting}
-                  onChange={(next) => edit(resizeGoals(fields, side, next, reportId))}
-                />
-              </View>
+              <Fragment key={side}>
+                <Text
+                  className={`native-report-score-name native-report-score-${side.toLowerCase()}`}
+                >
+                  {side === 'HOME' ? workspace.homeTeam.name : workspace.awayTeam.name}
+                </Text>
+                <View
+                  className={`native-report-score-slot native-report-score-${side.toLowerCase()}`}
+                >
+                  <NativeScoreWheel
+                    value={side === 'HOME' ? fields.homeScore : fields.awayScore}
+                    label={`${(side === 'HOME' ? workspace.homeTeam : workspace.awayTeam).name}比分`}
+                    allowEmpty
+                    disabled={busy || waiting}
+                    onChange={(next) => edit(resizeGoals(fields, side, next, reportId))}
+                  />
+                </View>
+              </Fragment>
             ))}
+            <Text className="native-score-colon native-report-score-separator">:</Text>
           </View>
           {workspace.isKnockout && (
             <>
-              <View className="native-report-penalty">
+              <Text className="native-report-penalty-label">点球大战（选填）</Text>
+              <View className={`native-report-penalty native-report-penalty--${penaltyState}`}>
                 {(['HOME', 'AWAY'] as const).map((side) => (
-                  <NumericComboInput
+                  <View
+                    className={`native-report-score-slot native-report-score-${side.toLowerCase()}`}
                     key={side}
-                    id={`report-penalty-${side.toLowerCase()}`}
-                    value={side === 'HOME' ? fields.homePenaltyScore : fields.awayPenaltyScore}
-                    maxLength={2}
-                    maxNumber={30}
-                    placeholder={side === 'HOME' ? '点球大战（主队）' : '点球大战（客队）'}
-                    variant={
-                      penaltyState === 'valid'
-                        ? 'valid'
-                        : penaltyState === 'neutral'
-                          ? 'default'
-                          : 'required'
-                    }
-                    disabled={busy || waiting}
-                    onChange={(next) =>
-                      edit({
-                        ...fields,
-                        [side === 'HOME' ? 'homePenaltyScore' : 'awayPenaltyScore']: next,
-                      })
-                    }
-                  />
+                  >
+                    <NativeScoreWheel
+                      value={side === 'HOME' ? fields.homePenaltyScore : fields.awayPenaltyScore}
+                      label={`${(side === 'HOME' ? workspace.homeTeam : workspace.awayTeam).name}点球`}
+                      allowEmpty
+                      disabled={busy || waiting}
+                      onChange={(next) =>
+                        edit({
+                          ...fields,
+                          [side === 'HOME' ? 'homePenaltyScore' : 'awayPenaltyScore']: next,
+                        })
+                      }
+                    />
+                  </View>
                 ))}
+                <Text className="native-score-colon native-report-score-separator">:</Text>
               </View>
               {penaltyState === 'required' && (
                 <Text className="native-report-penalty-hint">

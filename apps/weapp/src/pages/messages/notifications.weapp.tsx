@@ -1,3 +1,4 @@
+import { NativeRefreshIndicator } from '../../features/product/native-refresh.weapp'
 import { Button, Image, ScrollView, Text, View } from '@tarojs/components'
 import { getCurrentInstance, useDidHide, useDidShow } from '@tarojs/taro'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
@@ -159,13 +160,15 @@ function NotificationCategory({ category }: { category: MessageCategory }) {
         showScrollbar={false}
         enhanced
         refresherEnabled
-        refresherDefaultStyle="black"
+        refresherDefaultStyle="none"
+        refresherBackground="transparent"
         refresherTriggered={refreshing}
         onRefresherRefresh={() => {
           setRefreshing(true)
           void load(true, true)
         }}
       >
+        <NativeRefreshIndicator spinning={refreshing} />
         {loading && !items.length && <DataState kind="loading" title="正在读取通知" />}
         {items.map((item) => (
           <Button key={item.id} className="native-message-notice" onClick={() => void open(item)}>

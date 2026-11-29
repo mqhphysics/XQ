@@ -3,6 +3,8 @@ import {
   Canvas,
   Image,
   Input,
+  MovableArea,
+  MovableView,
   Slider,
   Text,
   View,
@@ -10,7 +12,8 @@ import {
   type ITouchEvent,
 } from '@tarojs/components'
 import Taro from '@tarojs/taro'
-import { useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createMotionFrame } from '../../features/native-navigation/motion-frame.weapp'
 import { resolveMediaUrl } from '../../features/product/product.repository'
 import { NativeDialog } from '../native-ui/index.weapp'
 import { DIALOG_FOCUS_EVENT } from '../native-ui/dialog-viewport.weapp'
@@ -32,6 +35,29 @@ function readTouchPoint(event: BaseEventOrig): { x: number; y: number } | null {
   const x = point.clientX ?? point.pageX
   const y = point.clientY ?? point.pageY
   return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null
+}
+
+async function choosePhoto() {
+  if (typeof Taro.chooseMedia === 'function') {
+    try {
+      const result = await Taro.chooseMedia({
+        count: 1,
+        mediaType: ['image'],
+        sizeType: ['compressed'],
+        sourceType: ['album', 'camera'],
+      })
+      return result.tempFiles[0]?.tempFilePath
+    } catch (error) {
+      const message = (error as { errMsg?: string })?.errMsg ?? String(error)
+      if (!/not supported|not support|not a function|not implemented/i.test(message)) throw error
+    }
+  }
+  const result = await Taro.chooseImage({
+    count: 1,
+    sizeType: ['compressed'],
+    sourceType: ['album', 'camera'],
+  })
+  return result.tempFilePaths[0]
 }
 
 export function NativeImageCropper({
@@ -69,6 +95,8 @@ export function NativeImageCropper({
   const [flipX, setFlipX] = useState(false)
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
+  const panFrame = useMemo(() => createMotionFrame(setPan), [])
+  useEffect(() => () => panFrame.clear(), [panFrame])
   const gestureRef = useRef<{
     startX: number
     startY: number
@@ -88,7 +116,7 @@ export function NativeImageCropper({
 
   const syncPan = (nextPan: { x: number; y: number }) => {
     panRef.current = nextPan
-    setPan(nextPan)
+    panFrame.push(nextPan, true)
   }
 
   const choose = async () => {
@@ -98,15 +126,11 @@ export function NativeImageCropper({
     setError('')
     setProgress('正在准备图片…')
     try {
-      const choice = await Taro.chooseImage({
-        count: 1,
-        sizeType: ['compressed'],
-        sourceType: ['album', 'camera'],
-      })
-      const path = choice.tempFilePaths[0]
+      const path = await choosePhoto()
       if (!path) return
       const info = await Taro.getImageInfo({ src: path })
-      const loaded = { path: info.path, width: info.width, height: info.height }
+      if (!(info.width > 0 && info.height > 0)) throw Error('无法读取照片尺寸，请重新选择')
+      const loaded = { path: info.path || path, width: info.width, height: info.height }
       setImage(loaded)
       setZoom(1)
       setRotation(0)
@@ -221,7 +245,7 @@ export function NativeImageCropper({
               catchMove
               onTouchStart={(event) => {
                 event.stopPropagation()
-                if (busy) return
+                if (busy || rotation === 0) return
                 const p = readTouchPoint(event)
                 if (!p) return
                 gestureRef.current = {
@@ -237,29 +261,71 @@ export function NativeImageCropper({
                 if (!g || busy) return
                 const p = readTouchPoint(event)
                 if (!p) return
-                syncPan(
-                  clampCropPan(g.baseX + (p.x - g.startX), g.baseY + (p.y - g.startY), metrics),
+                panRef.current = clampCropPan(
+                  g.baseX + p.x - g.startX,
+                  g.baseY + p.y - g.startY,
+                  metrics,
                 )
+                panFrame.push(panRef.current)
               }}
               onTouchEnd={(event) => {
                 event.stopPropagation()
-                if (!gestureRef.current) return
+                const g = gestureRef.current
+                if (!g) {
+                  if (!busy && rotation === 0) panFrame.push(panRef.current, true)
+                  return
+                }
+                const p = readTouchPoint(event)
+                if (p)
+                  panRef.current = clampCropPan(
+                    g.baseX + p.x - g.startX,
+                    g.baseY + p.y - g.startY,
+                    metrics,
+                  )
                 gestureRef.current = null
-                setPan({ ...panRef.current })
+                panFrame.push(panRef.current, true)
               }}
               onTouchCancel={(event) => {
                 event.stopPropagation()
                 if (!gestureRef.current) return
                 gestureRef.current = null
-                setPan({ ...panRef.current })
+                panFrame.push(panRef.current, true)
               }}
             >
-              <Image
-                className="native-image-cropper__photo"
-                src={image.path}
-                mode="scaleToFill"
-                style={`left:${(frameWidth - metrics.imageWidth) / 2}px;top:${(frameHeight - metrics.imageHeight) / 2}px;width:${metrics.imageWidth}px;height:${metrics.imageHeight}px;transform:translate3d(${pan.x}px,${pan.y}px,0) rotate(${rotation}deg) scaleX(${flipX ? -1 : 1});`}
-              />
+              {rotation === 0 ? (
+                <MovableArea key={image.path} style="width:100%;height:100%;">
+                  <MovableView
+                    direction="all"
+                    inertia={false}
+                    animation={false}
+                    disabled={busy}
+                    x={pan.x + (frameWidth - metrics.imageWidth) / 2}
+                    y={pan.y + (frameHeight - metrics.imageHeight) / 2}
+                    style={`width:${metrics.imageWidth}px;height:${metrics.imageHeight}px;`}
+                    onChange={({ detail }) => {
+                      if (detail.source !== 'touch' || lock.current) return
+                      panRef.current = clampCropPan(
+                        detail.x + (metrics.imageWidth - frameWidth) / 2,
+                        detail.y + (metrics.imageHeight - frameHeight) / 2,
+                        metrics,
+                      )
+                    }}
+                  >
+                    <Image
+                      src={image.path}
+                      mode="scaleToFill"
+                      style={`display:block;width:100%;height:100%;pointer-events:none;transform:scaleX(${flipX ? -1 : 1});`}
+                    />
+                  </MovableView>
+                </MovableArea>
+              ) : (
+                <Image
+                  className="native-image-cropper__photo"
+                  src={image.path}
+                  mode="scaleToFill"
+                  style={`left:${(frameWidth - metrics.imageWidth) / 2}px;top:${(frameHeight - metrics.imageHeight) / 2}px;width:${metrics.imageWidth}px;height:${metrics.imageHeight}px;transform:translate3d(${pan.x}px,${pan.y}px,0) rotate(${rotation}deg) scaleX(${flipX ? -1 : 1});`}
+                />
+              )}
               <View className="native-image-cropper__guides" />
             </View>
             <View className="native-image-cropper__controls">

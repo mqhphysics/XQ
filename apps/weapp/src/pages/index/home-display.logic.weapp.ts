@@ -17,6 +17,8 @@ const time = (m: MatchSummary) =>
 export function nativeFocusValue(match: MatchSummary) {
   return scored(match)
     ? `${match.homeScore} : ${match.awayScore}`
+    : match.status === 'LIVE'
+      ? '0 : 0'
     : ended(match)
       ? '待补比分'
       : match.scheduledStartAt

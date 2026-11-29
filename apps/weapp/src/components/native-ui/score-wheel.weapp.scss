@@ -1,0 +1,82 @@
+.native-score-wheel {
+  position: relative;
+  width: 100%;
+  height: 110px;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 2px solid #cdddcf;
+  border-radius: 16px;
+  background: #f7faf5;
+  color: #264d35;
+}
+.native-score-colon {
+  display: block;
+  color: #264d35;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+}
+.native-score-wheel__picker,
+.native-score-wheel__locked {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.native-score-wheel__picker {
+  width: calc(100% - 46px);
+}
+.native-score-wheel__option {
+  box-sizing: border-box;
+  padding-left: 46px;
+}
+.native-score-wheel__locked,
+.native-score-wheel__option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 36px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.native-score-wheel__steps {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  width: 46px;
+}
+.native-score-wheel__step.native-score-wheel__step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #456a51;
+}
+.native-score-wheel__step::after {
+  border: 0;
+}
+.native-score-wheel__step[disabled] {
+  opacity: 0.32;
+}
+.native-score-wheel__arrow {
+  width: 12px;
+  height: 12px;
+  border-top: 3px solid currentColor;
+  border-right: 3px solid currentColor;
+  transform: rotate(-45deg);
+}
+.native-score-wheel__step.is-down .native-score-wheel__arrow {
+  transform: rotate(135deg);
+}

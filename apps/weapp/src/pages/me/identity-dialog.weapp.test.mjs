@@ -6,6 +6,8 @@ import { setImmediate } from 'node:timers'
 import vm from 'node:vm'
 import ts from 'typescript'
 import * as jsx from 'react/jsx-runtime'
+import * as cropMath from '../../components/avatar-cropper/crop.logic.ts'
+import { createMotionFrame } from '../../features/native-navigation/motion-frame.weapp.ts'
 
 const uid = '11111111-1111-4111-8111-111111111111'
 const record = '77777777-7777-4777-8777-777777777777'
@@ -75,6 +77,62 @@ function label(node) {
   return label(node?.props?.children || '')
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve))
+test('saving immediately after a native cover drag exports exactly the on-screen crop', async () => {
+  const h = hooks()
+  let saved, transform
+  const { NativeImageCropper } = source('../../components/avatar-cropper/image.weapp.tsx', {
+    react: { ...h.api, useId: () => 'test-photo', useMemo: (fn) => fn() },
+    '@tarojs/taro': {
+      __esModule: true,
+      default: {
+        getWindowInfo: () => ({ windowWidth: 364 }),
+        chooseMedia: async () => ({ tempFiles: [{ tempFilePath: 'test-photo.jpg' }] }),
+        getImageInfo: async () => ({ width: 560, height: 400, path: 'test-photo.jpg' }),
+      },
+    },
+    '../../features/product/product.repository': { resolveMediaUrl: (url) => url },
+    '../native-ui/index.weapp': { NativeDialog: 'Dialog' },
+    '../native-ui/dialog-viewport.weapp': {},
+    '../../features/native-navigation/motion-frame.weapp': { createMotionFrame },
+    './crop.logic': cropMath,
+    './export.weapp': {
+      exportNativeCrop: async (_, path, tx) => {
+        assert.equal(path, 'test-photo.jpg')
+        transform = tx
+        return 'data:image/jpeg;base64,TEST'
+      },
+    },
+  })
+  const render = () => {
+    h.begin()
+    return nodes(
+      NativeImageCropper({
+        title: '背景',
+        ratio: 2.8,
+        output: { width: 1120, height: 400 },
+        onCancel() {},
+        onConfirm: async (value) => {
+          saved = value
+        },
+      }),
+    )
+  }
+  render()
+    .find((node) => node.props?.className === 'native-image-cropper__pick')
+    .props.onClick()
+  await flush()
+  const editor = render()
+  const surface = editor.find((node) => node.type === 'MovableView')
+  assert.equal(surface.props.y, -50)
+  surface.props.onChange({ detail: { source: 'touch', x: 0, y: -100 } })
+  editor
+    .find((node) => node.props?.className?.endsWith('native-image-cropper__save'))
+    .props.onClick()
+  await flush()
+  assert.equal(transform.panY, -200)
+  assert.equal(transform.imageHeight, 800)
+  assert.equal(saved, 'data:image/jpeg;base64,TEST')
+})
 function identityHarness() {
   const writes = [],
     events = []
@@ -170,13 +228,14 @@ test('player and captain matching use self service instead of a manual applicati
   assert.equal(h.writes.length, 0)
   assert.deepEqual(h.events, [['self-match', 'match']])
 })
-test('personal cover submits managed media for the current user and refreshes the saved background', async () => {
+test('personal cover completes from the upload receipt even when metadata cannot refresh; hidden assets keep the previous cover', async () => {
   const h = hooks(),
     writes = []
   let session = { accessToken: 'TEST ONLY', user },
     saved,
     closed = false
   const updated = { ...user, coverUrl: '/api/media/test-cover.webp' }
+  let visibility = 'ACTIVE'
   const page = source('../../features/managed-media/personal-cover.weapp.tsx', {
     react: h.api,
     '@tarojs/taro': { __esModule: true, default: { showToast: async () => ({}) } },
@@ -192,13 +251,12 @@ test('personal cover submits managed media for the current user and refreshes th
     },
     '../product/product.repository': {
       createClientActionId: () => 'cover-test-action',
-      productRepository: { getMe: async () => updated },
       request: async (path, options) => {
         if (options?.method === 'POST') {
           writes.push({ path, ...options })
-          return { status: 'APPROVED' }
+          return { status: 'APPROVED', visibility, contentUrl: updated.coverUrl }
         }
-        return { backgroundUrl: updated.coverUrl }
+        throw Error('Background refresh unavailable')
       },
     },
   })
@@ -219,4 +277,10 @@ test('personal cover submits managed media for the current user and refreshes th
   assert.equal(saved.url, updated.coverUrl)
   assert.equal(session.user.coverUrl, updated.coverUrl)
   assert.equal(closed, true)
+  visibility = 'HIDDEN'
+  const activeCover = session.user.coverUrl
+  updated.coverUrl = '/api/media/test-hidden.webp'
+  await tree.props.onConfirm('data:image/jpeg;base64,HIDDEN')
+  assert.equal(saved.url, activeCover)
+  assert.equal(session.user.coverUrl, activeCover)
 })

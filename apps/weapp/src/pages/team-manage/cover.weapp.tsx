@@ -46,15 +46,21 @@ export function NativeTeamCoverEditor({
           },
         })
         if (readSession()?.accessToken !== owner) throw Error('账号已切换，请重新打开球队管理')
-        await onSaved()
         onClose()
-        void Taro.showToast({
-          title:
-            asset.status === 'PENDING' && !asset.awaitingReview
-              ? '背景已提交审核'
-              : '球队背景已更新',
-          icon: 'none',
-        })
+        try {
+          await onSaved()
+          if (readSession()?.accessToken === owner)
+            void Taro.showToast({
+              title:
+                asset.status === 'PENDING' || asset.visibility === 'HIDDEN'
+                  ? '背景已提交审核'
+                  : '球队背景已更新',
+              icon: 'none',
+            })
+        } catch {
+          if (readSession()?.accessToken === owner)
+            void Taro.showToast({ title: '背景已提交，资料暂未刷新', icon: 'none' })
+        }
       }}
     />
   )

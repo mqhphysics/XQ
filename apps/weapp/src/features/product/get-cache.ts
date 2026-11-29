@@ -10,6 +10,7 @@ export interface GetCache {
   peek<T>(key: string, maxAgeMs: number, now?: number): T | undefined
   read<T>(key: string): CachedGet<T> | undefined
   put<T>(key: string, data: T, etag: string | undefined, now?: number): void
+  replacePreview<T>(key: string, data: T): void
   fresh(key: string, freshMs: number, now?: number): boolean
   /** Keep every entry for instant rendering but force the next awaited read to revalidate. */
   markStale(): void
@@ -36,6 +37,12 @@ export function createGetCache(): GetCache {
     },
     put(key, data, etag, now = Date.now()) {
       entries.set(key, { data, ...(etag ? { etag } : {}), at: now })
+      for (const listener of listeners) listener(key)
+    },
+    replacePreview(key, data) {
+      const previous = entries.get(key)
+      if (!previous) return
+      entries.set(key, { data, at: previous.at, dirty: true })
       for (const listener of listeners) listener(key)
     },
     fresh(key, freshMs, now = Date.now()) {

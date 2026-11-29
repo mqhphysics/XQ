@@ -23,6 +23,7 @@ import type {
 import {
   canonicalFields,
   nextReportStatus,
+  pendingRecordingReason,
   projectReportEvents,
   ReportRuleError,
   reportFieldsEqual,
@@ -227,72 +228,84 @@ export class MatchReportService {
     const session = await this.auth.requireSession(authorization)
     return this.prisma.$transaction(
       async (tx) => {
+        const fresh = await this.reportSession(tx, session)
+        const permitted = new AccessPolicyService(tx as PrismaService).reporterMatchIds(
+          fresh,
+          tournamentId.toLowerCase(),
+        )
+        if (permitted && !permitted.length) throw forbidden('你没有本赛事的报告权限')
         const matches = await tx.match.findMany({
           where: {
             organizationId: session.organizationId,
             tournamentId: tournamentId.toLowerCase(),
             // Real matches stay SCHEDULED until a report is confirmed; include them.
             status: { in: ['SCHEDULED', 'LIVE', 'FINISHED'] },
-          },
-          include: MATCH_INCLUDE,
-        })
-        const legacyEvents = await tx.matchEvent.findMany({
-          where: {
-            organizationId: session.organizationId,
-            matchId: { in: matches.map((m) => m.id) },
-            type: { in: ['GOAL', 'OWN_GOAL'] },
+            ...(permitted ? { id: { in: permitted } } : {}),
           },
           select: {
-            matchId: true,
-            teamId: true,
-            type: true,
-            playerId: true,
-            minute: true,
-            stoppageMinute: true,
-            relatedPlayerId: true,
+            id: true,
+            homeTeamId: true,
+            awayTeamId: true,
+            homeScore: true,
+            awayScore: true,
+            actualEndedAt: true,
+            confirmedReportVersion: true,
+            reportRevisions: {
+              take: 1,
+              orderBy: { version: 'desc' },
+              select: { status: true, version: true, fields: true, createdAt: true },
+            },
+            events: {
+              where: { organizationId: session.organizationId, type: { in: ['GOAL', 'OWN_GOAL'] } },
+              select: {
+                teamId: true,
+                type: true,
+                playerId: true,
+                minute: true,
+                stoppageMinute: true,
+                relatedPlayerId: true,
+              },
+            },
           },
         })
         const items = []
         for (const match of matches) {
-          const privilege = await this.privilege(tx, session, match)
-          if (!privilege.administrator && !privilege.reporter) continue
-          const latest = await tx.matchReportRevision.findFirst({
-            where: { organizationId: session.organizationId, matchId: match.id },
-            orderBy: { version: 'desc' },
-            select: { status: true, version: true, fields: true, createdAt: true },
-          })
+          const latest = match.reportRevisions[0]
           const fields = (latest?.fields ?? {}) as {
             homeScore?: unknown
             awayScore?: unknown
             events?: unknown
             outcome?: unknown
             _liveReport?: unknown
-            _detailsIncomplete?: unknown
           }
           const homeScore = latest ? recordingScore(fields.homeScore) : match.homeScore
           const awayScore = latest ? recordingScore(fields.awayScore) : match.awayScore
-          const goals = latest
+          const events = latest
             ? Array.isArray(fields.events)
               ? fields.events
               : []
-            : legacyEvents
-                .filter((e) => e.matchId === match.id)
-                .map((e) => ({
-                  kind: e.type,
-                  side:
-                    e.teamId === match.homeTeamId
-                      ? 'HOME'
-                      : e.teamId === match.awayTeamId
-                        ? 'AWAY'
-                        : null,
-                  playerId: e.playerId,
-                  relatedPlayerId: e.relatedPlayerId,
-                  minute: e.minute,
-                  addedMinute: e.stoppageMinute,
-                }))
-          const adjudicated =
-            latest?.status === 'CONFIRMED' &&
-            ['HOME_FORFEIT', 'AWAY_FORFEIT', 'ABANDONED'].includes(String(fields.outcome))
+            : match.events.map((e) => ({
+                kind: e.type,
+                side:
+                  e.teamId === match.homeTeamId
+                    ? 'HOME'
+                    : e.teamId === match.awayTeamId
+                      ? 'AWAY'
+                      : null,
+                playerId: e.playerId ?? '',
+                relatedPlayerId: e.relatedPlayerId,
+                minute: e.minute,
+                addedMinute: e.stoppageMinute,
+              }))
+          const pendingReason = pendingRecordingReason(
+            homeScore,
+            awayScore,
+            events,
+            latest?.status ?? null,
+            fields.outcome,
+            fields._liveReport === true ||
+              (!latest && match.actualEndedAt !== null && match.confirmedReportVersion === null),
+          )
           items.push({
             matchId: match.id,
             reportStatus: latest?.status ?? null,
@@ -300,12 +313,8 @@ export class MatchReportService {
             reportedAt: latest?.createdAt.toISOString() ?? null,
             homeScore,
             awayScore,
-            recorded:
-              homeScore !== null &&
-              awayScore !== null &&
-              fields._liveReport !== true &&
-              fields._detailsIncomplete !== true &&
-              (adjudicated || recordingComplete(homeScore, awayScore, goals)),
+            recorded: pendingReason === null,
+            pendingReason,
           })
         }
         return { completionRuleVersion: 1 as const, items }
@@ -1099,7 +1108,7 @@ export class MatchReportService {
     })
   }
 
-  private async privilege(tx: Database, session: AuthenticatedSession, match: ReportMatch) {
+  private async reportSession(tx: Database, session: AuthenticatedSession) {
     const active = await tx.organizationMembership.findFirst({
       where: {
         userId: session.userId,
@@ -1123,7 +1132,12 @@ export class MatchReportService {
     const roles = assignments
       .filter((assignment) => assignment.grantedAt.getTime() <= Date.now())
       .map(({ role, scopeType, scopeId }) => ({ role, scopeType, scopeId }))
-    const currentSession = { ...session, user: { ...session.user, roles } }
+    return { ...session, user: { ...session.user, roles } }
+  }
+
+  private async privilege(tx: Database, session: AuthenticatedSession, match: ReportMatch) {
+    const currentSession = await this.reportSession(tx, session)
+    const roles = currentSession.user.roles
     // Reuse the authoritative policy with the real transaction's delegates.
     // Both its object queries and the refreshed roles belong to this transaction.
     const policy = new AccessPolicyService(tx as PrismaService)
