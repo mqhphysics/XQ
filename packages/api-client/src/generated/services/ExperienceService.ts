@@ -177,7 +177,7 @@ export class ExperienceService {
         });
     }
     /**
-     * 读取完整公开球员档案与赛季数据
+     * 读取公开球员档案、历届累计数据及赛程
      * @param playerId
      * @param xOrganizationId 组织 UUID；可使用会话或部署默认组织
      * @param tournamentId

@@ -12,3 +12,15 @@ test('async dialogs never collapse around a loading label, fixed identity forms 
   assert.equal(dialogBodyHeight(844, { ...base, bodyHeight: 380, contentHeight: 600 }), 380)
   assert.equal(dialogBodyHeight(300, { ...base, bodyHeight: 380 }), 140)
 })
+
+test('live settings grow to fit available space and constrain only overflowing content', () => {
+  const live = {
+    compact: true,
+    fitViewport: true,
+    minBodyHeight: 180,
+    contentHeight: 540,
+    loading: false,
+  }
+  assert.equal(dialogBodyHeight(760, live), 540)
+  assert.equal(dialogBodyHeight(550, live), 390)
+})

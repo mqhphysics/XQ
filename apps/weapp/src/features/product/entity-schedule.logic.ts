@@ -92,7 +92,9 @@ export function inferFallbackEntityRounds<T extends MatchSummary>(
     buckets.set(key, list)
   }
   for (const list of buckets.values()) {
-    const ordered = [...list].sort((a, b) => kickoffMs(a) - kickoffMs(b) || a.id.localeCompare(b.id))
+    const ordered = [...list].sort(
+      (a, b) => kickoffMs(a) - kickoffMs(b) || a.id.localeCompare(b.id),
+    )
     let round = 0
     let lastDay = ''
     for (const match of ordered) {
@@ -112,7 +114,8 @@ export function formatEntityRowSubMeta(match: MatchSummary, fallbackRound?: stri
   const weekday = d ? `周${'日一二三四五六'[d.getUTCDay()]}` : ''
   const cup = compactCupName(match)
   const round = compactRoundLabel(match, fallbackRound)
-  const live = match.status === 'LIVE' && match.livePhase ? (LIVE_PHASE_LABELS[match.livePhase] ?? '') : ''
+  const live =
+    match.status === 'LIVE' && match.livePhase ? (LIVE_PHASE_LABELS[match.livePhase] ?? '') : ''
   return [weekday, cup, round, live].filter(Boolean).join(' ')
 }
 
@@ -187,27 +190,17 @@ export function groupEntitySchedule<T extends MatchSummary>(
     }
   }
 
-  const findMatch = (predicate: (m: T) => boolean): { group: EntityScheduleGroup<T>; match: T } | null => {
-    for (const group of groups) {
-      const match = group.matches.find(predicate)
-      if (match) return { group, match }
-    }
-    return null
-  }
-
-  const liveHit = findMatch((m) => m.status === 'LIVE')
-  const upcomingDatedHit = findMatch(
-    (m) => entityMatchDate(m.scheduledStartAt) !== 'TBD' && entityMatchDate(m.scheduledStartAt) >= today && UNSTARTED_OR_LIVE.has(m.status),
-  )
-  const anyUnstartedHit = findMatch((m) => UNSTARTED_OR_LIVE.has(m.status))
-
-  const datedGroups = groups.filter((g) => g.month !== 'TBD')
-  const fallbackGroup = datedGroups.at(-1) ?? groups[0]!
-  const fallbackMatch = fallbackGroup.matches[0] ?? null
-
-  const hit = liveHit ?? upcomingDatedHit ?? anyUnstartedHit
-  const targetGroup = hit ? hit.group : fallbackGroup
-  const targetMatch = hit ? hit.match : fallbackMatch
+  // The new month takes over on the 15th in the league's local calendar.
+  const date = new Date(today + 'T00:00:00Z')
+  date.setUTCDate(1)
+  if (Number(today.slice(-2)) < 15) date.setUTCMonth(date.getUTCMonth() - 1)
+  const month = date.toISOString().slice(0, 7)
+  const dated = groups.filter((group) => group.month !== 'TBD')
+  const targetGroup = dated.filter((group) => group.month <= month).at(-1) ?? dated[0] ?? groups[0]!
+  const targetMatch =
+    targetGroup.matches.find((m) => m.status === 'LIVE') ??
+    targetGroup.matches.find((m) => entityMatchDate(m.scheduledStartAt) >= today) ??
+    targetGroup.matches[0]!
   const focusMonthIndex = groups.findIndex((g) => g.month === targetGroup.month)
   const focusMatchIndexInMonth = targetMatch
     ? targetGroup.matches.findIndex((m) => m.id === targetMatch.id)
@@ -219,12 +212,19 @@ export function groupEntitySchedule<T extends MatchSummary>(
     initialFocusMatchId: targetMatch?.id ?? null,
     focusMonthIndex,
     focusMatchIndexInMonth,
-    hasUnstarted: Boolean(liveHit || upcomingDatedHit || anyUnstartedHit),
+    hasUnstarted: sorted.some((m) => UNSTARTED_OR_LIVE.has(m.status)),
     inferredRounds,
   }
 }
 
-export type EntityScorePillTone = 'win' | 'draw' | 'loss' | 'live' | 'upcoming' | 'warning' | 'neutral'
+export type EntityScorePillTone =
+  | 'win'
+  | 'draw'
+  | 'loss'
+  | 'live'
+  | 'upcoming'
+  | 'warning'
+  | 'neutral'
 
 export interface EntityScorePill {
   label: string
@@ -263,7 +263,11 @@ export function resolveEntityScorePill(
     }
   }
 
-  if (match.status === 'POSTPONED' || match.status === 'CANCELLED' || match.status === 'ABANDONED') {
+  if (
+    match.status === 'POSTPONED' ||
+    match.status === 'CANCELLED' ||
+    match.status === 'ABANDONED'
+  ) {
     return {
       label: match.status === 'POSTPONED' ? '延期' : match.status === 'CANCELLED' ? '取消' : '中止',
       penaltyText: null,

@@ -66,7 +66,10 @@ export function NativeTechnicalBoard({
   onMode: (mode: 'live' | 'summary') => void
   onFinished?: (() => Promise<void>) | undefined
   guideClock?:
-    | Pick<ComponentProps<typeof NativeMatchClock>, 'initial' | 'guideHandlers'>
+    | Pick<
+        ComponentProps<typeof NativeMatchClock>,
+        'initial' | 'guideHandlers' | 'onDialogOpenChange'
+      >
     | undefined
 }) {
   const { workspace, error, busy, unsynced } = recorder
@@ -230,7 +233,10 @@ export function NativeTechnicalBoard({
               hoverClass="is-pressed"
               hoverStartTime={0}
               hoverStayTime={60}
-              onClick={() => setPlayerId(player.id)}
+              onClick={() => {
+                setPlayerId(player.id)
+                guideClock?.guideHandlers?.onSelectPlayer?.(player.id)
+              }}
               onLongPress={() => {
                 void Taro.vibrateShort({ type: 'medium' }).catch(() => {})
                 setSwapping(player.id)
@@ -268,7 +274,7 @@ export function NativeTechnicalBoard({
               </View>
             ))
           ) : (
-            <Text className="is-empty">暂无记录 · 点选球员后点按下方按钮</Text>
+            <Text className="is-empty">暂无记录</Text>
           )}
         </View>
       </ScrollView>

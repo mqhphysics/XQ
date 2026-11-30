@@ -28,7 +28,10 @@ export function NativeTechnicalScreen({
 }: {
   matchId: string
   guide?: {
-    clockProps: Pick<ComponentProps<typeof NativeMatchClock>, 'initial' | 'guideHandlers'>
+    clockProps: Pick<
+      ComponentProps<typeof NativeMatchClock>,
+      'initial' | 'guideHandlers' | 'onDialogOpenChange'
+    >
     onFinished: () => Promise<void>
     onGoals: (goals: Extract<GuideAction, { type: 'TECH_GOALS' }>['goals']) => void
   }

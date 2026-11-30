@@ -6,6 +6,14 @@ export interface ChangelogEntry {
 
 export const APP_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.9.18',
+    date: '2026-11-30',
+    highlights: [
+      '恢复可滚动的版本历程弹窗，修复赛程定位和直播设置回滚',
+      '个人数据累计历届赛事，完善现场录入引导与官方账号头像',
+    ],
+  },
+  {
     version: '0.9.17',
     date: '2026-11-30',
     highlights: [
@@ -15,9 +23,16 @@ export const APP_CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    version: '0.9.16',
+    date: '2026-11-29',
+    highlights: ['调整比赛录入和大名单滚动，补齐计科杯已核实的裁判和首发资料'],
+  },
+  {
     version: '0.9.15',
     date: '2026-11-28',
-    highlights: ['合并比赛录入入口，支持现场控制赛况、比分与进球，修复背景裁剪和详情页滚动，增加球队参赛沿革。'],
+    highlights: [
+      '合并比赛录入入口，支持现场控制赛况、比分与进球，修复背景裁剪和详情页滚动，增加球队参赛沿革。',
+    ],
   },
   {
     version: '0.9.14',
@@ -132,9 +147,7 @@ export const APP_CHANGELOG: ChangelogEntry[] = [
   {
     version: '0.9.2',
     date: '2026-11-16',
-    highlights: [
-      '晓球首发体验版：开放赛事赛程、比分数据、淘汰赛自动晋级、独立比赛打卡与星级评分',
-    ],
+    highlights: ['晓球首发体验版：开放赛事赛程、比分数据、淘汰赛自动晋级、独立比赛打卡与星级评分'],
   },
   {
     version: '0.9.1',
@@ -163,9 +176,7 @@ export const APP_CHANGELOG: ChangelogEntry[] = [
   {
     version: '0.8.1 - 0.8.7',
     date: '2026-11-05',
-    highlights: [
-      '上线主队关注与自由排序、赛事 GIF 动图分片加载、四官表识别与信息员连续合格质量分',
-    ],
+    highlights: ['上线主队关注与自由排序、赛事 GIF 动图分片加载、四官表识别与信息员连续合格质量分'],
   },
   {
     version: '0.8.0',

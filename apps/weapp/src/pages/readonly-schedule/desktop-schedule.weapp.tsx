@@ -1,3 +1,4 @@
+import { SpotlightLayer } from '../../features/getting-started/spotlight-layer.weapp'
 import { Button, Picker, RootPortal, ScrollView, Switch, Text, View } from '@tarojs/components'
 import Taro, { useDidHide, useDidShow } from '@tarojs/taro'
 import { useNativePanelVisible } from '../../components/native-navigation/panel-context.weapp'
@@ -92,13 +93,15 @@ export default function NativeSchedulePage() {
   const [scope, setScope] = useState('all')
   const schedulePath = `/public/schedule${scope === 'all' ? '' : `?tournamentId=${encodeURIComponent(scope)}`}`
   const initialCached = peekNativeProduct<PublicScheduleResponse>(schedulePath)
-  const [state, setState] = useState<{ data: ScheduleData | null; error: string; loading: boolean }>(
-    () => ({
-      data: initialCached ? buildScheduleData(initialCached, scope) : null,
-      error: '',
-      loading: !initialCached,
-    }),
-  )
+  const [state, setState] = useState<{
+    data: ScheduleData | null
+    error: string
+    loading: boolean
+  }>(() => ({
+    data: initialCached ? buildScheduleData(initialCached, scope) : null,
+    error: '',
+    loading: !initialCached,
+  }))
   const [options, setOptions] = useState<Array<{ id: string; name: string }>>(() =>
     scope === 'all' && initialCached
       ? initialCached.tournaments.map((t) => ({ id: t.id, name: t.name }))
@@ -106,32 +109,38 @@ export default function NativeSchedulePage() {
   )
   const sequence = useRef(0)
   const lastRead = useRef(0)
-  const load = useCallback(async (refresh = false) => {
-    const ticket = ++sequence.current
-    lastRead.current = Date.now()
-    try {
-      const response = await productRepository.getPublicSchedule(scope === 'all' ? undefined : scope, refresh)
-      if (ticket !== sequence.current) return
-      if (!response.tournaments.length && !response.schedule.length) {
-        throw Error('暂无已发布的正式赛事')
-      }
-      if (scope === 'all') {
-        setOptions(response.tournaments.map((t) => ({ id: t.id, name: t.name })))
-      }
-      setState({
-        data: buildScheduleData(response, scope),
-        error: '',
-        loading: false,
-      })
-    } catch (error) {
-      if (ticket === sequence.current)
-        setState((old) => ({
-          ...old,
-          error: error instanceof Error ? error.message : '赛程读取失败',
+  const load = useCallback(
+    async (refresh = false) => {
+      const ticket = ++sequence.current
+      lastRead.current = Date.now()
+      try {
+        const response = await productRepository.getPublicSchedule(
+          scope === 'all' ? undefined : scope,
+          refresh,
+        )
+        if (ticket !== sequence.current) return
+        if (!response.tournaments.length && !response.schedule.length) {
+          throw Error('暂无已发布的正式赛事')
+        }
+        if (scope === 'all') {
+          setOptions(response.tournaments.map((t) => ({ id: t.id, name: t.name })))
+        }
+        setState({
+          data: buildScheduleData(response, scope),
+          error: '',
           loading: false,
-        }))
-    }
-  }, [scope])
+        })
+      } catch (error) {
+        if (ticket === sequence.current)
+          setState((old) => ({
+            ...old,
+            error: error instanceof Error ? error.message : '赛程读取失败',
+            loading: false,
+          }))
+      }
+    },
+    [scope],
+  )
   useNativeRefreshTask(load, true)
   const [shown, setShown] = useState(true)
   useDidShow(() => setShown(true))
@@ -182,7 +191,12 @@ export default function NativeSchedulePage() {
     <PublicShell active="schedule">
       {state.loading && !state.data && <DataState kind="loading" title="正在读取所有赛程" />}
       {state.error && !state.data && (
-        <DataState kind="error" title="赛程暂不可用" description={state.error} onRetry={() => void load(true)} />
+        <DataState
+          kind="error"
+          title="赛程暂不可用"
+          description={state.error}
+          onRetry={() => void load(true)}
+        />
       )}
       {state.data && (
         <ScheduleContent
@@ -215,7 +229,8 @@ function ScheduleContent({
   const [selectOpen, setSelectOpen] = useState(false)
   const [primary, setPrimary] = useState<TeamSummary | null>(() =>
     readSession()
-      ? peekNativeProduct<{ primaryTeam: TeamSummary | null }>('/me/team-preferences')?.primaryTeam ?? null
+      ? (peekNativeProduct<{ primaryTeam: TeamSummary | null }>('/me/team-preferences')
+          ?.primaryTeam ?? null)
       : null,
   )
   const routeTournamentId =
@@ -268,7 +283,12 @@ function ScheduleContent({
   const [listHeight, setListHeight] = useState(0)
   const [positioned, setPositioned] = useState(false)
   const [guideArmed, setGuideArmed] = useState(isReporterGuideArmed)
-  const [guideBox, setGuideBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  const [guideBox, setGuideBox] = useState<{
+    left: number
+    top: number
+    width: number
+    height: number
+  } | null>(null)
   const initialized = useRef(false)
   const listClearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
@@ -406,15 +426,17 @@ function ScheduleContent({
     const w = win.windowWidth || 375
     const h = win.windowHeight || 760
     const safeTop = (win.statusBarHeight || 20) + 44
-    const inWindow = (rect: { left: number; top: number; width: number; height: number } | null | undefined) =>
+    const inWindow = (
+      rect: { left: number; top: number; width: number; height: number } | null | undefined,
+    ) =>
       Boolean(
         rect &&
-          rect.width > 0 &&
-          rect.height > 0 &&
-          rect.left > -2 &&
-          rect.left + rect.width < w + 2 &&
-          rect.top >= safeTop &&
-          rect.top + rect.height <= h - 40,
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.left > -2 &&
+        rect.left + rect.width < w + 2 &&
+        rect.top >= safeTop &&
+        rect.top + rect.height <= h - 40,
       )
     const measure = () => {
       if (!alive) return
@@ -423,15 +445,22 @@ function ScheduleContent({
         .boundingClientRect()
         .select('.native-main-root >>> #native-reporter-guide-first-match')
         .boundingClientRect()
-        .exec((results: Array<{ left: number; top: number; width: number; height: number } | null>) => {
-          if (!alive) return
-          const rect = results?.find((item) => inWindow(item))
-          if (rect) {
-            setGuideBox({ left: rect.left, top: rect.top, width: rect.width, height: rect.height })
-            return
-          }
-          if (++samples < 24) timer = setTimeout(measure, 80)
-        })
+        .exec(
+          (results: Array<{ left: number; top: number; width: number; height: number } | null>) => {
+            if (!alive) return
+            const rect = results?.find((item) => inWindow(item))
+            if (rect) {
+              setGuideBox({
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              })
+              return
+            }
+            if (++samples < 24) timer = setTimeout(measure, 80)
+          },
+        )
     }
     timer = setTimeout(measure, 120)
     return () => {
@@ -608,88 +637,22 @@ function ScheduleContent({
           <DataState kind="empty" title="没有符合条件的比赛" />
         )}
       </NativeRefreshScroll>
-      {guideArmed && guideBox && (() => {
-        const win = Taro.getWindowInfo()
-        const w = win.windowWidth || 375
-        const h = win.windowHeight || 760
-        const pad = 6
-        const l = Math.max(4, guideBox.left - pad)
-        const t = Math.max(4, guideBox.top - pad)
-        const r = Math.min(w - 4, guideBox.left + guideBox.width + pad)
-        const b = Math.min(h - 4, guideBox.top + guideBox.height + pad)
-        const holeW = Math.max(0, r - l)
-        const holeH = Math.max(0, b - t)
-        const cardWidth = Math.min(w - 48, 460)
-        const cardLeft = Math.round((w - cardWidth) / 2)
-        const placeBelow = b + 250 + 30 <= h
-        const cardStyle = placeBelow
-          ? `left:${cardLeft}px;width:${cardWidth}px;top:${b + 30}px;`
-          : `left:${cardLeft}px;width:${cardWidth}px;bottom:${h - t + 30}px;`
-        const pointerX = Math.max(28, Math.min(w - 28, l + holeW / 2))
-        const pointerStyle = placeBelow
-          ? `left:${pointerX}px;top:${b + 4}px;`
-          : `left:${pointerX}px;top:${t - 16}px;`
-        return (
-          <RootPortal>
-            <View className="native-guide is-ready" style={`height:${h}px;`} catchMove>
-              <View className="native-guide__mask" style={`left:0;top:0;width:${w}px;height:${t}px;`} />
-              <View className="native-guide__mask" style={`left:0;top:${t}px;width:${l}px;height:${holeH}px;`} />
-              <View
-                className="native-guide__mask"
-                style={`left:${l + holeW}px;top:${t}px;width:${Math.max(0, w - l - holeW)}px;height:${holeH}px;`}
-              />
-              <View
-                className="native-guide__mask"
-                style={`left:0;top:${t + holeH}px;width:${w}px;height:${Math.max(0, h - t - holeH)}px;`}
-              />
-              <View
-                className="native-guide__ring"
-                style={`left:${l}px;top:${t}px;width:${holeW}px;height:${holeH}px;`}
-              >
-                <View className="native-guide__pulse" />
-              </View>
-              <Button
-                className="native-guide__target"
-                aria-label="进入信息录入引导"
-                style={`left:${l}px;top:${t}px;width:${holeW}px;height:${holeH}px;`}
-                onClick={() => void openNativeReporterGuidePage()}
-              />
-              <View className="native-guide__layer">
-                <View
-                  className={`native-guide__pointer${placeBelow ? '' : ' is-down'}`}
-                  style={pointerStyle}
-                />
-                <View
-                  className={`native-guide__card native-guide__card--${placeBelow ? 'below' : 'above'}`}
-                  style={cardStyle}
-                >
-                  <View className="native-guide__meta">
-                    <Text className="native-guide__page">信息录入引导 · 1/5</Text>
-                    <Button
-                      className="native-guide__skip"
-                      hoverClass="is-pressed"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        clearReporterGuideArmed()
-                      }}
-                    >
-                      跳过引导
-                    </Button>
-                  </View>
-                  <Text className="native-guide__title">选择一场比赛进入</Text>
-                  <Text className="native-guide__body">
-                    点击高亮的比赛卡片，前往比赛详情页体验开赛、赛况设置与赛果录入。
-                  </Text>
-                  <View className="native-guide__tap">
-                    <View className="native-guide__tap-dot" />
-                    <Text>点击高亮比赛进入</Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-          </RootPortal>
-        )
-      })()}
+      {guideArmed && guideBox && (
+        <RootPortal>
+          <SpotlightLayer
+            rects={[guideBox]}
+            window={Taro.getWindowInfo()}
+            page="信息录入引导 · 1/12"
+            stepKey="reporter-first-match"
+            title="选择一场比赛进入"
+            body="点击高亮的比赛卡片，前往比赛详情页体验开赛、赛况设置与赛果录入。"
+            caption="点击高亮比赛进入"
+            targetLabel="进入信息录入引导"
+            onTarget={openNativeReporterGuidePage}
+            onSkip={clearReporterGuideArmed}
+          />
+        </RootPortal>
+      )}
       {wide && (
         <WideScheduleAside
           primary={primary}

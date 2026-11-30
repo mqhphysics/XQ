@@ -1,6 +1,14 @@
 import { Button, RootPortal, ScrollView, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
-import { useEffect, useId, useRef, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { NativeDialogProps } from './index'
 import { holdNativeOverlay } from '../../features/native-navigation/overlay.weapp'
 import { registerDialogScroll } from '../../features/native-navigation/dialog-scroll.weapp'
@@ -12,6 +20,8 @@ import {
   useNativeLeaveProtection,
 } from '../../features/native-navigation/leave-guard.weapp'
 
+export const DialogSpotlight = createContext<{ title: string; layer: ReactNode } | null>(null)
+
 export function NativeDialog({
   title,
   onClose,
@@ -19,6 +29,7 @@ export function NativeDialog({
   children,
   footer,
   compact = true,
+  fitViewport = false,
   busy = false,
   unsavedChanges = false,
   focusId,
@@ -28,6 +39,7 @@ export function NativeDialog({
   loading = false,
   fullScreen = false,
 }: NativeDialogProps) {
+  const spotlight = useContext(DialogSpotlight)
   const requestClose = async () => {
     const allowed = await confirmNativeDiscard(unsavedChanges, busy)
     if (allowed) onClose()
@@ -57,6 +69,7 @@ export function NativeDialog({
     bodyHeight,
     compact,
     contentHeight,
+    fitViewport,
     minBodyHeight,
     loading,
   })
@@ -89,6 +102,7 @@ export function NativeDialog({
     focusedInputId = useRef(''),
     prevViewport = useRef(viewport)
   const scrollBounds = useRef<{ top: number; bottom: number } | null>(null)
+  const touchEpoch = useRef(0)
   const dragScrollingRef = useRef(false)
   const [dragScrolling, setDragScrolling] = useState(false)
   const scrollId = contentId + '-scroll'
@@ -106,12 +120,14 @@ export function NativeDialog({
       clearTimeout(revealTimerRef.current)
       revealTimerRef.current = setTimeout(() => {
         if (!active || focusedInputId.current !== targetId) return
+        const epoch = touchEpoch.current
         const query = Taro.createSelectorQuery()
         query.select(`#${scrollId}`).boundingClientRect()
         query.select(`#${scrollId}`).scrollOffset()
         query.selectAll(`#${targetId}`).boundingClientRect()
         query.selectAll(`.native-dialog >>> #${targetId}`).boundingClientRect()
         query.exec((result: unknown[]) => {
+          if (!active || epoch !== touchEpoch.current || focusedInputId.current !== targetId) return
           type Box = { top?: number; bottom?: number; scrollTop?: number }
           if (!active || focusedInputId.current !== targetId) return
           const scroll = (result?.[0] as Box | null) ?? null
@@ -214,6 +230,7 @@ export function NativeDialog({
   useEffect(() => {
     if (!focusId) return
     let active = true
+    const epoch = touchEpoch.current
     const timer = setTimeout(() => {
       const query = Taro.createSelectorQuery()
       query.selectAll('.native-dialog__scroll').boundingClientRect()
@@ -227,7 +244,13 @@ export function NativeDialog({
         const scroll = list(0).at(-1),
           offset = list(1).at(-1),
           target = [...list(2), ...list(3)].find((item) => typeof item?.top === 'number')
-        if (!active || typeof scroll?.top !== 'number' || typeof target?.top !== 'number') return
+        if (
+          !active ||
+          epoch !== touchEpoch.current ||
+          typeof scroll?.top !== 'number' ||
+          typeof target?.top !== 'number'
+        )
+          return
         applyScrollTop(
           Math.max(0, Math.round((offset?.scrollTop ?? 0) + target.top - scroll.top - 12)),
         )
@@ -291,7 +314,6 @@ export function NativeDialog({
                 className="native-dialog__body native-dialog__scroll"
                 scrollY
                 enhanced
-                scrollAnchoring
                 showScrollbar={false}
                 {...(focusTop !== undefined ? { scrollTop: focusTop } : {})}
                 scrollWithAnimation={!dragScrolling}
@@ -301,7 +323,10 @@ export function NativeDialog({
                   }
                 }}
                 onTouchMove={() => {
-                  if (!dragScrollingRef.current) focusedInputId.current = ''
+                  if (!dragScrollingRef.current) {
+                    touchEpoch.current++
+                    focusedInputId.current = ''
+                  }
                 }}
                 style={`height:${height}px;`}
               >
@@ -314,6 +339,7 @@ export function NativeDialog({
           </View>
         </View>
       </View>
+      {spotlight?.title === title && spotlight.layer}
     </RootPortal>
   )
 }

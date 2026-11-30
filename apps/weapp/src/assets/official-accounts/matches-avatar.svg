@@ -1,33 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <linearGradient id="bg-matches" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#113322"/>
-      <stop offset="60%" stop-color="#1b4d34"/>
-      <stop offset="100%" stop-color="#276947"/>
-    </linearGradient>
-    <radialGradient id="glow-matches" cx="0.65" cy="0.3" r="0.65">
-      <stop offset="0%" stop-color="#9fe3b2" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#113322" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="comet-matches" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ef5b25"/>
-      <stop offset="100%" stop-color="#f79f38"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" fill="url(#bg-matches)"/>
-  <rect width="512" height="512" fill="url(#glow-matches)"/>
-  <g opacity="0.1" fill="#ffffff">
-    <rect x="-40" y="96" width="592" height="56" transform="rotate(-22 256 256)"/>
-    <rect x="-40" y="216" width="592" height="56" transform="rotate(-22 256 256)"/>
-    <rect x="-40" y="336" width="592" height="56" transform="rotate(-22 256 256)"/>
-  </g>
-  <path d="M98 372c74 36 180 28 256-26 24-17 44-39 60-64-32 32-72 56-120 68-68 17-140 8-196-14z" fill="url(#comet-matches)"/>
-  <path d="M118 338c60 22 136 16 196-20 20-12 38-28 53-47-27 24-60 40-98 48-52 10-104 4-151-12z" fill="#88d6a1" opacity="0.8"/>
-  <g transform="translate(256 232)">
-    <path d="M-56 -72h112v54c0 39-25 71-56 79-31-8-56-40-56-79v-54z" fill="#faf8ed"/>
-    <path d="M-56 -54h-26c-8 0-14 6-14 14 0 22 14 41 36 46v-20c-9-3-16-11-16-20v-4h20v-16zm112 0h26c8 0 14 6 14 14 0 22-14 41-36 46v-20c9-3 16-11 16-20v-4h-20v-16z" fill="#e9efdf"/>
-    <rect x="-14" y="4" width="28" height="44" rx="8" fill="#faf8ed"/>
-    <rect x="-46" y="42" width="92" height="22" rx="11" fill="#f7b74a"/>
-    <polygon points="0,-42 18,-29 11,-8 -11,-8 -18,-29" fill="#1b4d34"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="0 0 128 128">
+ <rect width="128" height="128" fill="#26455b"/>
+ <path d="M35 26c0-3 2-5 5-5s5 2 5 5v77a5 5 0 0 1-10 0z" fill="#ecc274"/>
+ <path d="M49 30c21-7 30 11 53 6l-10 16 11 13c-24 9-34-11-54-4z" fill="#fff2d6"/>
+ <path d="M60 32c2 11 3 19 3 28m8-26c3 10 4 18 4 28" stroke="#b15e43" stroke-width="5"/>
+ <path d="M27 105h26" stroke="#ecc274" stroke-width="4" stroke-linecap="round"/>
 </svg>

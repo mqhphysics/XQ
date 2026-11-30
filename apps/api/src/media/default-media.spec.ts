@@ -80,3 +80,15 @@ test('only explicit default asset names are readable, including every avatar var
     assert.equal(decoded.data[3], 0)
   }
 })
+
+test('all three official avatars resolve to distinct square WebP assets', async () => {
+  const bodies = new Set<string>()
+  for (const name of ['notices', 'matches', 'community']) {
+    const image = await readDefaultMedia('official-' + name + '-v3.webp')
+    assert(image)
+    const { width, height, format } = await sharp(image.body).metadata()
+    assert.deepEqual([width, height, format], [384, 384, 'webp'])
+    bodies.add(image.body.toString('base64'))
+  }
+  assert.equal(bodies.size, 3)
+})

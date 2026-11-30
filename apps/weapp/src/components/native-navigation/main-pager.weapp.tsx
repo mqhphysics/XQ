@@ -24,7 +24,8 @@ import TeamScreen from '../../pages/my-team/hub.weapp'
 import DataScreen from '../../pages/data-center/screen.weapp'
 import MeScreen from '../../pages/me/me.shared'
 import '../../pages/my-team/index.weapp.scss'
-import campusLineart from '../../assets/home-visual/stadium-front-lineart.png'
+import campusLineart from '../../assets/home-visual/stadium-front-lineart.webp'
+import { NativeWebsiteLink } from '../native-ui/website-link.weapp'
 import { NativePanelContext } from './panel-context.weapp'
 import { NativeBackGuard } from './native-back-guard.weapp'
 import { NativeCampusWelcome } from '../campus-context/welcome.weapp'
@@ -82,6 +83,7 @@ function GuestAccount() {
       >
         登录 / 注册
       </Button>
+      <NativeWebsiteLink showVersion />
     </View>
   )
 }

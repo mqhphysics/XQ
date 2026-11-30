@@ -280,6 +280,7 @@ page .public-app.public-app .home-search-entry__action {
   padding: 0;
 }
 .native-dialog__content {
+  box-sizing: border-box;
   width: 100%;
   padding: 24px 28px;
 }

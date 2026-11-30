@@ -5,16 +5,6 @@ import type { MatchClockSnapshot } from '../../features/readonly-match/clock.log
 import type { MatchExperienceResponse } from '../../features/product/product.types'
 import type { ReportFields, ReportWorkspace } from '../../features/match-report/repository.weapp'
 
-export type GuideTarget = 'start' | 'stream' | 'report' | 'tech_stats'
-
-export interface GuideStepMeta {
-  index: number
-  badge: string
-  title: string
-  hint: string
-  target: GuideTarget
-}
-
 export interface GuideEventItem {
   id: string
   side: 'HOME' | 'AWAY'
@@ -49,7 +39,6 @@ export interface GuideMatchState {
   startersConfirmed: boolean
   events: GuideEventItem[]
   reviews: MatchExperienceResponse['reviews']
-  step: number
   completed: boolean
 }
 
@@ -58,36 +47,97 @@ export const GUIDE_TOURNAMENT_ID = 'guide-tournament-jisuanji'
 export const GUIDE_MATCH_ID = 'guide-match-01'
 export const GUIDE_TECHNICAL_STORAGE_KEY = 'xiaoqiu:guide-technical:v1'
 
-export const GUIDE_STEPS: GuideStepMeta[] = [
-  {
-    index: 0,
-    badge: '信息录入引导 · 2/5',
-    title: '确认比赛开始',
-    hint: '打开顶部「比赛录入」，在弹窗中点「比赛开始」按哨声计时。',
-    target: 'start',
-  },
-  {
-    index: 1,
-    badge: '信息录入引导 · 3/5',
-    title: '调整比赛阶段',
-    hint: '在「比赛录入」中点中场休息或下半场，也可以调整比分与直播设置。',
-    target: 'stream',
-  },
-  {
-    index: 2,
-    badge: '信息录入引导 · 4/5',
-    title: '进入详细统计',
-    hint: '打开「比赛录入」后点「详细统计」，选择球员即可记录射门、进球和角球。',
-    target: 'tech_stats',
-  },
-  {
-    index: 3,
-    badge: '信息录入引导 · 5/5',
-    title: '完赛并确认赛果',
-    hint: '终场时在「赛况与比分」中点「比赛结束」，核对带入的比分和事件并确认赛果。',
-    target: 'report',
-  },
-]
+export function reporterSpotlight(view: {
+  reportOpen: boolean
+  techOpen: boolean
+  clockModalOpen: boolean
+  status: GuideMatchState['status']
+  scorePracticed: boolean
+  scoreEdited: boolean
+  phaseChanged: boolean
+  playerSelected: boolean
+  hasGoal: boolean
+}): { number: number; selector: string; title: string; hint: string; gesture?: string } {
+  if (view.reportOpen)
+    return {
+      number: 11,
+      selector: '#guide-confirm-result',
+      title: '确认赛果',
+      hint: '核对带入的比分和进球，点击确认完成练习。',
+    }
+  if (view.techOpen && view.clockModalOpen)
+    return {
+      number: 10,
+      selector: '.native-match-clock__finish',
+      title: '结束比赛',
+      hint: '听到终场哨后点这里，已记下的比分和事件会带入赛果表。',
+    }
+  if (view.techOpen) {
+    if (!view.playerSelected)
+      return {
+        number: 7,
+        selector: '#record-player-gh-7',
+        title: '选择场上球员',
+        hint: '点选 7 号赵铭轩，下一步为他记录进球。',
+      }
+    if (!view.hasGoal)
+      return {
+        number: 8,
+        selector: '.native-record-key.goal',
+        title: '记录进球',
+        hint: '点「进球」，观察工作台上的比分变化。',
+      }
+    return {
+      number: 9,
+      selector: '.native-match-clock__start',
+      title: '核对现场比分',
+      hint: '点「赛况与比分」准备结束比赛。',
+    }
+  }
+  if (!view.clockModalOpen)
+    return {
+      number: 1,
+      selector: '#guide-target-record',
+      title: '打开比赛录入',
+      hint: '点顶部入口，进入这场比赛的录入窗口。',
+    }
+  if (view.status === 'SCHEDULED')
+    return {
+      number: 2,
+      selector: '.native-match-clock__action.is-kickoff',
+      title: '确认比赛开始',
+      hint: '听到开场哨后，点「比赛开始」开始计时。',
+    }
+  if (!view.scorePracticed) {
+    if (view.scoreEdited)
+      return {
+        number: 4,
+        selector: '#guide-save-score',
+        title: '保存比分',
+        hint: '点「保存」，把刚才的改分记入本场比赛。',
+      }
+    return {
+      number: 3,
+      selector: '.native-match-clock__home-wheel',
+      title: '调整一队比分',
+      hint: '在数字上轻轻上滑，或点向上箭头，为晓球一队加一球。',
+      gesture: '滑动数字或点箭头',
+    }
+  }
+  if (!view.phaseChanged)
+    return {
+      number: 5,
+      selector: '#native-record-phase-SECOND_HALF',
+      title: '切换比赛阶段',
+      hint: '点「下半场」，按实际哨声记录比赛进度。',
+    }
+  return {
+    number: 6,
+    selector: '.native-match-clock__action.is-stats',
+    title: '打开详细统计',
+    hint: '接下来选择一名球员，为他记录一次进球。',
+  }
+}
 
 export const HOME_PLAYERS = [
   { id: 'gh-1', displayName: '陈思远', shirtNumber: '1', position: 'GOALKEEPER' },
@@ -149,7 +199,7 @@ export function createInitialGuideMatch(): GuideMatchState {
       viewerReview: null,
       comments: [],
     },
-    step: 0,
+
     completed: false,
   }
 }
@@ -159,7 +209,6 @@ export type GuideAction =
   | { type: 'SET_PHASE'; phase: MatchLivePhase; nowIso?: string }
   | { type: 'SET_STARTED_AT'; startedAt: string }
   | { type: 'SET_STREAM'; url: string | null }
-  | { type: 'ADVANCE_FROM_CLOCK' }
   | { type: 'RESET_TO_SCHEDULED' }
   | {
       type: 'APPLY_REPORT'
@@ -168,7 +217,6 @@ export type GuideAction =
       starters: { HOME: string[]; AWAY: string[] }
     }
   | { type: 'SET_REVIEWS'; reviews: MatchExperienceResponse['reviews'] }
-  | { type: 'OPEN_TECH' }
   | { type: 'SET_SCORE'; home: number; away: number }
   | { type: 'FINISH' }
   | {
@@ -195,7 +243,6 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
         livePhase: 'FIRST_HALF',
         startedAt: now,
         phaseUpdatedAt: now,
-        step: state.step === 0 ? 1 : state.step,
       }
     }
     case 'RESET_TO_SCHEDULED':
@@ -206,7 +253,6 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
         startedAt: null,
         phaseUpdatedAt: null,
         phaseChanged: false,
-        step: 0,
       }
     case 'SET_PHASE': {
       const now = action.nowIso ?? new Date().toISOString()
@@ -229,18 +275,12 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
           !state.livePhase || state.livePhase === 'FIRST_HALF'
             ? action.startedAt
             : state.phaseUpdatedAt,
-        step: Math.max(1, state.step),
       }
     case 'SET_STREAM':
       return {
         ...state,
         liveStreamUrl: action.url,
-        step: state.step === 1 && action.url ? 2 : state.step,
       }
-    case 'ADVANCE_FROM_CLOCK':
-      return state.step === 1 && (state.phaseChanged || Boolean(state.liveStreamUrl))
-        ? { ...state, step: 2 }
-        : state
     case 'SET_SCORE':
       return { ...state, homeScore: action.home, awayScore: action.away }
     case 'FINISH':
@@ -249,7 +289,6 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
         status: 'FINISHED',
         livePhase: null,
         liveStreamUrl: null,
-        step: 3,
       }
     case 'TECH_GOALS': {
       if (
@@ -328,7 +367,7 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
           state.startersConfirmed ||
           Boolean(action.starters.HOME.length || action.starters.AWAY.length),
         events,
-        step: finished ? Math.max(state.step, 3) : state.step,
+
         completed: finished,
       }
     }
@@ -336,11 +375,6 @@ export function reduceGuideMatch(state: GuideMatchState, action: GuideAction): G
       return {
         ...state,
         reviews: action.reviews,
-      }
-    case 'OPEN_TECH':
-      return {
-        ...state,
-        step: state.status === 'LIVE' ? GUIDE_STEPS.length - 1 : state.step,
       }
   }
 }
@@ -398,7 +432,8 @@ export function createGuideMatchExperience(state: GuideMatchState): MatchExperie
     name: '晓球一队',
     shortName: '晓球一队',
     collegeName: null,
-    crestUrl: null,
+    crestUrl:
+      'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTggMTBsMjQtNiAyNCA2djIzYzAgMTMtMTEgMjEtMjQgMjdDMTkgNTQgOCA0NiA4IDMzeiIgZmlsbD0iIzIyNTU0MiIvPjxwYXRoIGQ9Ik0xNCAxNWwxOC01IDE4IDV2MThjMCA5LTcgMTYtMTggMjItMTEtNi0xOC0xMy0xOC0yMnoiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ViZGNiOSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTTMwIDI0aDZ2MjFoLTZ6IiBmaWxsPSIjZmZmOWVhIi8+PC9zdmc+',
     primaryColor: '#29573b',
     secondaryColor: null,
   }
@@ -408,7 +443,8 @@ export function createGuideMatchExperience(state: GuideMatchState): MatchExperie
     name: '晓球二队',
     shortName: '晓球二队',
     collegeName: null,
-    crestUrl: null,
+    crestUrl:
+      'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTggMTBsMjQtNiAyNCA2djIzYzAgMTMtMTEgMjEtMjQgMjdDMTkgNTQgOCA0NiA4IDMzeiIgZmlsbD0iIzM2NTc3NiIvPjxwYXRoIGQ9Ik0xNCAxNWwxOC01IDE4IDV2MThjMCA5LTcgMTYtMTggMjItMTEtNi0xOC0xMy0xOC0yMnoiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ViZGNiOSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTTI1IDI0aDV2MjFoLTV6bTkgMGg1djIxaC01eiIgZmlsbD0iI2ZmZjllYSIvPjwvc3ZnPg==',
     primaryColor: '#36557a',
     secondaryColor: null,
   }

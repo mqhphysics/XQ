@@ -12,19 +12,19 @@ export const OFFICIAL_ACCOUNTS: readonly OfficialAccountDescriptor[] = [
     username: 'xiaoqiu_notices',
     displayName: '晓球公告',
     bio: '平台公告、新生使用引导与问题协助，欢迎随时私信留言',
-    defaultAvatarPath: '/api/media/defaults/official-notices-v2.webp',
+    defaultAvatarPath: '/api/media/defaults/official-notices-v3.webp',
   },
   {
     username: 'xiaoqiu_matches',
     displayName: '晓球赛事',
     bio: '赛程编排、报名名单、赛事公告与赛场快报发布',
-    defaultAvatarPath: '/api/media/defaults/official-matches-v2.webp',
+    defaultAvatarPath: '/api/media/defaults/official-matches-v3.webp',
   },
   {
     username: 'xiaoqiu_community',
     displayName: '晓球社区',
     bio: '校园足球话题、精彩瞬间投稿与互动交流推荐',
-    defaultAvatarPath: '/api/media/defaults/official-community-v2.webp',
+    defaultAvatarPath: '/api/media/defaults/official-community-v3.webp',
   },
 ] as const
 
@@ -73,7 +73,9 @@ export function buildWelcomeMessageTiers(identity: {
   const name = identity.displayName?.trim()
   const greeting = name ? `${name} 同学` : '同学'
   const cupName = identity.featuredCupName?.trim() || '计科杯'
-  const seasonPrefix = identity.featuredSeasonName?.trim() ? `${identity.featuredSeasonName.trim()} ` : ''
+  const seasonPrefix = identity.featuredSeasonName?.trim()
+    ? `${identity.featuredSeasonName.trim()} `
+    : ''
   const featuredCupLabel = `「${seasonPrefix}${cupName}」`
 
   const tiers: WelcomeMessageTier[] = [
@@ -142,10 +144,7 @@ export function buildWelcomeMessageTiers(identity: {
   return tiers
 }
 
-type WelcomeClient = Pick<
-  PrismaClient,
-  'user' | 'directConversation' | 'directMessage'
-> & {
+type WelcomeClient = Pick<PrismaClient, 'user' | 'directConversation' | 'directMessage'> & {
   tournament?: Pick<PrismaClient['tournament'], 'findFirst'>
 }
 

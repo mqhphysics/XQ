@@ -24,6 +24,7 @@ export interface EntityScheduleRowMeta {
   appearanceTeamId?: string | null | undefined
 }
 
+const sessionPositions = new Map<string, number>()
 const DESIGN_MONTH_HEADER_HEIGHT = 58
 const DESIGN_ENTITY_ROW_HEIGHT = 108
 
@@ -83,10 +84,8 @@ export function NativeEntitySchedule<T extends MatchSummary>({
   const needsScrollAnchor = scrollable && focusMonthIndex > 0
 
   const [scrollHeight, setScrollHeight] = useState(0)
-  const [scrollTopValue, setScrollTopValue] = useState(0)
-  const [scrollTarget, setScrollTarget] = useState('')
-  const [positioned, setPositioned] = useState(() => !needsScrollAnchor)
-  const initializedKey = useRef('')
+  const manuallyScrolled = useRef(false)
+  const initialPosition = useRef<{ key: string; top: number } | null>(null)
 
   const layoutMetrics = useMemo(() => {
     const win = Taro.getWindowInfo?.()
@@ -128,14 +127,6 @@ export function NativeEntitySchedule<T extends MatchSummary>({
   }, [compact, wide, groups, focusMonthIndex])
 
   useEffect(() => {
-    initializedKey.current = ''
-    setScrollHeight(0)
-    setScrollTopValue(0)
-    setScrollTarget('')
-    setPositioned(!needsScrollAnchor)
-  }, [entityKey, needsScrollAnchor])
-
-  useEffect(() => {
     if (!canAnchor) return
     const timer = setTimeout(() => {
       Taro.nextTick(() => {
@@ -146,7 +137,7 @@ export function NativeEntitySchedule<T extends MatchSummary>({
   }, [canAnchor, entityKey, groups.length, totalMatches])
 
   useEffect(() => {
-    if (!scrollable || !canAnchor || !initialFocusMonth) return
+    if (viewportHeight || !scrollable || !canAnchor || !initialFocusMonth) return
     let cancelled = false
     const timer = setTimeout(() => {
       Taro.nextTick(() => {
@@ -200,81 +191,22 @@ export function NativeEntitySchedule<T extends MatchSummary>({
     viewportHeight,
   ])
 
-  useEffect(() => {
-    if (!scrollable || !scrollHeight || !needsScrollAnchor || !canAnchor || !initialFocusMonth)
-      return
-    const anchorDomId = `${scrollId}-month-${initialFocusMonth}`
-    const signature = `${entityKey}:${anchorDomId}`
-    if (initializedKey.current === signature) return
-    let cancelled = false
-    const fallbackTimer = setTimeout(() => {
-      if (cancelled) return
-      initializedKey.current = signature
-      setPositioned(true)
-      measureNativeContent()
-    }, 320)
-    const timer = setTimeout(() => {
-      Taro.nextTick(() => {
-        if (cancelled) return
-        const query = Taro.createSelectorQuery()
-        query.select(`#${scrollId}`).boundingClientRect()
-        query.select(`.native-detail-host >>> #${scrollId}`).boundingClientRect()
-        query.select(`#${anchorDomId}`).boundingClientRect()
-        query.select(`.native-detail-host >>> #${anchorDomId}`).boundingClientRect()
-        query.exec((results: Array<{ top?: number } | null>) => {
-          if (cancelled) return
-          const listRect =
-            results?.[0] && typeof results[0].top === 'number'
-              ? results[0]
-              : results?.[1] && typeof results[1].top === 'number'
-                ? results[1]
-                : null
-          const targetRect =
-            results?.[2] && typeof results[2].top === 'number'
-              ? results[2]
-              : results?.[3] && typeof results[3].top === 'number'
-                ? results[3]
-                : null
-          const measuredOffset =
-            listRect && targetRect && targetRect.top! > listRect.top!
-              ? Math.max(0, Math.round(targetRect.top! - listRect.top!))
-              : layoutMetrics.precedingPx
-          setScrollTopValue(measuredOffset)
-          setScrollTarget(anchorDomId)
-          setTimeout(() => {
-            if (cancelled) return
-            clearTimeout(fallbackTimer)
-            initializedKey.current = signature
-            setPositioned(true)
-            measureNativeContent()
-          }, 120)
-        })
-      })
-    }, 40)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-      clearTimeout(fallbackTimer)
+  // Set one initial native offset. Refreshes and panel visibility never reposition a mounted list.
+  if (groups.length && initialPosition.current?.key !== entityKey) {
+    manuallyScrolled.current = false
+    initialPosition.current = {
+      key: entityKey,
+      top: sessionPositions.get(entityKey + today) ?? layoutMetrics.precedingPx,
     }
-  }, [
-    scrollable,
-    scrollHeight,
-    needsScrollAnchor,
-    canAnchor,
-    initialFocusMonth,
-    entityKey,
-    scrollId,
-    layoutMetrics.precedingPx,
-  ])
+  }
 
   if (!groups.length) {
     return <Text className="native-profile-copy">{emptyText}</Text>
   }
 
+  const listHeight = viewportHeight || scrollHeight || layoutMetrics.maxScrollHeight
   const bottomSpacer =
-    scrollable && needsScrollAnchor && scrollHeight > 0
-      ? Math.max(0, scrollHeight - layoutMetrics.focusAndAfterPx)
-      : 0
+    scrollable && needsScrollAnchor ? Math.max(0, listHeight - layoutMetrics.focusAndAfterPx) : 0
 
   const content = (
     <View className="native-entity-schedule__card">
@@ -366,13 +298,20 @@ export function NativeEntitySchedule<T extends MatchSummary>({
       scrollY
       enhanced
       showScrollbar={false}
-      scrollTop={scrollTopValue}
-      scrollIntoView={scrollTarget}
-      scrollWithAnimation={false}
-      style={`${viewportHeight || scrollHeight ? `height:${viewportHeight || scrollHeight}px;` : ''}${positioned ? '' : 'visibility:hidden;'}`}
-      onScroll={() => {
-        if (initializedKey.current && scrollTarget) setScrollTarget('')
+      key={entityKey}
+      scrollTop={initialPosition.current?.top ?? 0}
+      onTouchMove={() => {
+        manuallyScrolled.current = true
       }}
+      onScroll={(event) => {
+        if (!manuallyScrolled.current || !canAnchor) return
+        const key = entityKey + today
+        if (!sessionPositions.has(key) && sessionPositions.size >= 40)
+          sessionPositions.delete(sessionPositions.keys().next().value!)
+        sessionPositions.set(key, event.detail.scrollTop)
+      }}
+      scrollWithAnimation={false}
+      style={`height:${listHeight}px;`}
     >
       {content}
       {bottomSpacer > 0 && (

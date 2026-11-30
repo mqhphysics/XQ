@@ -128,10 +128,7 @@ export class ExperienceController {
     },
   })
   @ApiOperation({ summary: '轻量读取全部或指定正式赛事赛程' })
-  schedule(
-    @Req() request: RequestWithId,
-    @Query('tournamentId') tournamentId: string | undefined,
-  ) {
+  schedule(@Req() request: RequestWithId, @Query('tournamentId') tournamentId: string | undefined) {
     return this.experienceService.getPublicSchedule(getOrganizationId(request), tournamentId)
   }
 
@@ -221,7 +218,7 @@ export class ExperienceController {
       },
     },
   })
-  @ApiOperation({ summary: '读取完整公开球员档案与赛季数据' })
+  @ApiOperation({ summary: '读取公开球员档案、历届累计数据及赛程' })
   player(
     @Req() request: RequestWithId,
     @Param('playerId') playerId: string,

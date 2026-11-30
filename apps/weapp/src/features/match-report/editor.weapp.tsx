@@ -583,6 +583,7 @@ export function NativeMatchReportDialog({
         <Button
           className="native-button native-button--primary"
           disabled={busy}
+          {...(isGuide ? { id: 'guide-confirm-result' } : {})}
           onClick={() => void save('CONFIRM_SCORE')}
         >
           已完赛 · 确认赛果

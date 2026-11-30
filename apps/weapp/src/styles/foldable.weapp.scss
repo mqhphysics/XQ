@@ -20,6 +20,9 @@ page,
 .native-account-mask,
 .native-comment-overlay,
 .native-guide,
+.native-guide__card,
+.native-guide__pointer,
+.native-guide__ring,
 .native-player-wheel-mask {
   --u: calc(100vw / 750);
 }
@@ -32,6 +35,9 @@ page,
   .native-account-mask,
   .native-comment-overlay,
   .native-guide,
+  .native-guide__card,
+  .native-guide__pointer,
+  .native-guide__ring,
   .native-player-wheel-mask {
     --u: 0.5px;
   }

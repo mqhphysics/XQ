@@ -2,13 +2,15 @@ export function dialogBodyHeight(
   viewport: number,
   options: {
     bodyHeight?: number | undefined
+    fitViewport?: boolean
     compact: boolean
     contentHeight: number | null
     minBodyHeight: number
     loading: boolean
   },
 ) {
-  const maximum = Math.max(100, Math.min(460, viewport - 160))
+  const available = Math.max(100, viewport - 160)
+  const maximum = options.fitViewport ? available : Math.min(460, available)
   return options.bodyHeight !== undefined
     ? Math.min(options.bodyHeight, maximum)
     : options.compact

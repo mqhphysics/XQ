@@ -101,6 +101,8 @@ export function NativeMatchClock({
   onDialogOpenChange?: ((open: boolean) => void) | undefined
   guideHandlers?:
     | {
+        onScoreEdit?: () => void
+        onSelectPlayer?: (id: string) => void
         onStart: () => MatchClockSnapshot
         onUpdatePhase: (phase: MatchLivePhase) => MatchClockSnapshot
         onUpdateStartedAt: (startedAt: string) => MatchClockSnapshot
@@ -300,15 +302,17 @@ export function NativeMatchClock({
       !active ||
       !panelVisible ||
       !visible ||
+      controlDialogOpen ||
       !clock?.startedAt ||
       clock.phase === 'FINISHED' ||
       clock.phase === 'UNAVAILABLE' ||
       clock.phase === 'PENALTY_SHOOTOUT'
     )
       return
+    setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [active, panelVisible, visible, clock?.startedAt, clock?.phase])
+  }, [active, panelVisible, visible, controlDialogOpen, clock?.startedAt, clock?.phase])
 
   const defaultStartedTime = () => {
     const raw = clock?.startedAt || clock?.scheduledStartAt || clock?.serverNow || null
@@ -358,6 +362,7 @@ export function NativeMatchClock({
     const next: ScorePair = [...draft.current]
     next[side] = value
     draft.current = next
+    propGuideHandlers?.onScoreEdit?.()
     setScore(next)
     setScoreError('')
   }
@@ -895,7 +900,8 @@ export function NativeMatchClock({
                 ? '确认比赛开始与直播'
                 : '赛况与直播管理'
           }
-          compact={!running || !canManageLive}
+          compact
+          fitViewport
           minBodyHeight={running ? 240 : 180}
           onClose={() => !busy && setControlDialogOpen(false)}
           footer={
@@ -972,6 +978,7 @@ export function NativeMatchClock({
                   <Button
                     className="native-button"
                     disabled={busy}
+                    {...(propGuideHandlers ? { id: 'guide-save-score' } : {})}
                     onClick={() => void updateScoreOrFinish(false)}
                   >
                     保存

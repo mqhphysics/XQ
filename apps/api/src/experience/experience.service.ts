@@ -547,14 +547,16 @@ export class ExperienceService {
       include: { season: true, matches: firstPublicKickoff },
     })
 
-    return newestTournaments(tournaments, (row) => row.matches?.[0]?.scheduledStartAt).map((tournament) => ({
-      tournamentId: tournament.id,
-      tournamentName: tournament.name,
-      seasonId: tournament.season.id,
-      seasonName: tournament.season.name,
-      year: tournament.season.seasonCode.slice(0, 4),
-      status: tournament.status,
-    }))
+    return newestTournaments(tournaments, (row) => row.matches?.[0]?.scheduledStartAt).map(
+      (tournament) => ({
+        tournamentId: tournament.id,
+        tournamentName: tournament.name,
+        seasonId: tournament.season.id,
+        seasonName: tournament.season.name,
+        year: tournament.season.seasonCode.slice(0, 4),
+        status: tournament.status,
+      }),
+    )
   }
 
   async getCompetitionData(organizationId: string, tournamentId?: string) {
@@ -1454,15 +1456,6 @@ export class ExperienceService {
         orderBy: { match: { scheduledStartAt: 'desc' } },
       }),
     ])
-    const selectedEvents = events.filter(
-      (event) => event.match.tournamentId === selectedTournamentId,
-    )
-    const selectedAppearances = appearances.filter(
-      (row) => row.match.tournamentId === selectedTournamentId,
-    )
-    const stats = buildPlayerStats(selectedEvents, selectedAppearances).find(
-      (item) => item.id === playerId,
-    )
     const snapshot = player.snapshotEntries[0]
     const activeMembership = player.teamMemberships.find((row) => row.status === 'ACTIVE')
     const orgTeams = await prisma.team.findMany({
@@ -1740,18 +1733,19 @@ export class ExperienceService {
       events,
       starters,
     )
-    const playerStats = stats ?? emptyPlayerStats(player.id, player.displayName)
-    const finished = schedule.filter(
-      (row) =>
-        row.participationConfirmed &&
-        row.match.status === 'FINISHED' &&
-        row.match.tournamentId === selectedTournamentId,
-    )
-    playerStats.appearances = Math.max(playerStats.appearances, finished.length)
-    playerStats.starts = Math.max(
-      playerStats.starts,
-      finished.filter((row) => row.starter === true).length,
-    )
+    // A roster spot alone never counts as an appearance. The schedule already unifies the
+    // match report, event evidence and signed lineups by match ID across published cups.
+    const completedFixtures = schedule.filter((row) => row.match.status === 'FINISHED')
+    const completedIds = new Set(completedFixtures.map((row) => row.match.id))
+    const playerStats =
+      buildPlayerStats(
+        events.filter((event) => completedIds.has(event.matchId)),
+        appearances.filter((row) => completedIds.has(row.matchId)),
+      ).find((item) => item.id === playerId) ?? emptyPlayerStats(player.id, player.displayName)
+    playerStats.appearances = completedFixtures.filter((row) => row.participationConfirmed).length
+    playerStats.starts = completedFixtures.filter(
+      (row) => row.participationConfirmed && row.starter === true,
+    ).length
     const account =
       player.linkedUser?.status === 'ACTIVE' &&
       player.linkedUser.memberships.some(

@@ -519,6 +519,62 @@ test(
           .lineupSource,
         'TEAM_ROSTER',
       )
+      const previous = await prisma.tournament.create({
+        data: {
+          organizationId: org.id,
+          seasonId: season.id,
+          tournamentCode: 'PAST-' + suffix,
+          name: 'Previous cup',
+          status: 'PUBLISHED',
+        },
+      })
+      const past = await prisma.match.create({
+        data: {
+          organizationId: org.id,
+          tournamentId: previous.id,
+          matchCode: 'PAST-' + suffix,
+          title: 'Past fixture',
+          homeTeamId: home.id,
+          awayTeamId: away.id,
+          status: 'FINISHED',
+        },
+      })
+      const scorer = players[0]![1]!.id,
+        assistant = players[0]![2]!.id
+      await prisma.matchEvent.create({
+        data: {
+          organizationId: org.id,
+          matchId: past.id,
+          teamId: home.id,
+          playerId: scorer,
+          relatedPlayerId: assistant,
+          type: 'GOAL',
+          minute: 15,
+        },
+      })
+      await prisma.matchAppearance.create({
+        data: {
+          organizationId: org.id,
+          matchId: past.id,
+          teamId: home.id,
+          playerId: scorer,
+          minutesPlayed: 45,
+          starter: true,
+        },
+      })
+      for (const [playerId, goals, assists] of [
+        [scorer, 2, 0],
+        [assistant, 0, 2],
+      ] as const) {
+        const history = await request(server)
+          .get('/api/public/players/' + playerId)
+          .query({ tournamentId: tournament.id })
+          .set('x-organization-id', org.id)
+          .expect(200)
+        assert.equal(history.body.stats.appearances, 2)
+        assert.equal(history.body.stats.goals, goals)
+        assert.equal(history.body.stats.assists, assists)
+      }
     } finally {
       await app?.close()
       await prisma.$disconnect()

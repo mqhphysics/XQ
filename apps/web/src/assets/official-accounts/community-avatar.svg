@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" rx="100" fill="#426c59"/><circle cx="256" cy="226" r="168" fill="none" stroke="#e3cc8e" stroke-width="2" opacity=".45"/><g fill="none" stroke="#f7f4df" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"><path d="M173 155h166v119H239l-51 42v-42h-15z"/><path d="M212 201h88m-88 31h61"/></g><text x="256" y="422" text-anchor="middle" font-family="Microsoft YaHei,sans-serif" font-size="44" font-weight="700" letter-spacing="8" fill="#f7f4df">晓球</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="0 0 128 128">
+ <rect width="128" height="128" fill="#84472f"/>
+ <path d="M24 39c17-2 30 1 44 7 14 6 24 9 36 7l-1 19c-16 3-29-2-43-8-13-6-23-8-36-6z" fill="#fff2dc"/>
+ <path d="M30 60c7-1 10 0 16 1l-4 31-18-3zM83 73c7 2 13 2 19 1l4 24-18 3z" fill="#fff2dc"/>
+ <g fill="none" stroke="#da9b63" stroke-width="4"><path d="m31 73 12 2m-14 6 13 2m45 2 15-2m-13 10 15-2M49 40l-4 19m13-16-4 18"/></g>
+ <path d="m26 92-1 5m7-4-1 6m7-5-1 5m53 3 1 5m5-6 1 5m5-6 1 5" stroke="#fff2dc" stroke-width="3" stroke-linecap="round"/>
+</svg>

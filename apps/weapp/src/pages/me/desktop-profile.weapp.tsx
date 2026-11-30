@@ -24,7 +24,7 @@ import { openNativeDetail, switchNativeSection } from '../../features/native-nav
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
 import { openTeam } from '../../features/product/team-navigation.weapp'
-import stadiumLineart from '../../assets/home-visual/stadium-front-lineart.png'
+import stadiumLineart from '../../assets/home-visual/stadium-front-lineart.webp'
 import { managedTeamIds } from './profile.logic'
 import {
   personalBackgroundUrl,

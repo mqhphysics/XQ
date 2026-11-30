@@ -4,6 +4,7 @@ export interface NativeDialogProps extends PropsWithChildren {
   onClose: () => void
   onBack?: (() => void) | undefined
   footer?: ReactNode
+  fitViewport?: boolean
   compact?: boolean
   busy?: boolean
   unsavedChanges?: boolean

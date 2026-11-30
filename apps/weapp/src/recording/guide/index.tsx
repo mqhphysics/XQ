@@ -3,18 +3,21 @@ import Taro from '@tarojs/taro'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PublicShell } from '../../components/public-shell'
 import { NativeBackGuard } from '../../components/native-navigation/native-back-guard.weapp'
-import { NativeDialog } from '../../components/native-ui/index.weapp'
+import { DialogSpotlight, NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeMatchReportDialog } from '../../features/match-report/editor.weapp'
 import { NativeTechnicalScreen } from '../../features/technical-statistics/screen.weapp'
 import { NativeMatchClock } from '../../features/readonly-match/clock.weapp'
 import { useNativeBackLayer } from '../../features/native-navigation/leave-guard.weapp'
 import { NativeMatchContent } from '../../pages/readonly-match-detail/screen.weapp'
 import '../../features/technical-statistics/entry.weapp.scss'
-import '../../features/getting-started/spotlight.weapp.scss'
+import {
+  SpotlightLayer,
+  type GuideRect as Box,
+} from '../../features/getting-started/spotlight-layer.weapp'
 import '../../pages/readonly-match-detail/index.weapp.scss'
 import {
   GUIDE_MATCH_ID,
-  GUIDE_STEPS,
+  reporterSpotlight,
   type GuideAction,
   GUIDE_TECHNICAL_STORAGE_KEY,
   createGuideMatchExperience,
@@ -22,25 +25,6 @@ import {
   createInitialGuideMatch,
   reduceGuideMatch,
 } from './guide.logic'
-import './index.scss'
-
-type Box = { left: number; top: number; width: number; height: number }
-
-function spotlightMasks(box: Box, width: number, height: number): string[] {
-  const pad = 6
-  const left = Math.max(4, box.left - pad)
-  const top = Math.max(4, box.top - pad)
-  const right = Math.min(width - 4, box.left + box.width + pad)
-  const bottom = Math.min(height - 4, box.top + box.height + pad)
-  const w = Math.max(0, right - left)
-  const h = Math.max(0, bottom - top)
-  return [
-    `left:0;top:0;width:${width}px;height:${top}px;`,
-    `left:0;top:${top}px;width:${left}px;height:${h}px;`,
-    `left:${left + w}px;top:${top}px;width:${Math.max(0, width - left - w)}px;height:${h}px;`,
-    `left:0;top:${top + h}px;width:${width}px;height:${Math.max(0, height - top - h)}px;`,
-  ]
-}
 
 export default function NativeReporterGuidePage() {
   const [state, setState] = useState(createInitialGuideMatch)
@@ -48,8 +32,11 @@ export default function NativeReporterGuidePage() {
   const [reportOpen, setReportOpen] = useState(false)
   const [completionModalOpen, setCompletionModalOpen] = useState(false)
   const [spotlightDismissed, setSpotlightDismissed] = useState(false)
-  const [targetBox, setTargetBox] = useState<Box | null>(null)
+  const [measured, setMeasured] = useState<(Box & { selector: string }) | null>(null)
+  const [scoreEdited, setScoreEdited] = useState(false)
+  const [playerSelected, setPlayerSelected] = useState(false)
   const [windowInfo, setWindowInfo] = useState(() => Taro.getWindowInfo())
+  const [scorePracticed, setScorePracticed] = useState(false)
   const [techOpen, setTechOpen] = useState(false)
   const [clockRequest, setClockRequest] = useState(0)
 
@@ -59,16 +46,24 @@ export default function NativeReporterGuidePage() {
 
   const guideMatch = useMemo(() => createGuideMatchExperience(state), [state])
   const guideWorkspace = useMemo(() => createGuideReportWorkspace(state), [state])
-  const stepMeta = GUIDE_STEPS[state.step] ?? GUIDE_STEPS[0]!
-
-  const targetSelector = '#guide-target-record'
-
-  const modalOpen = clockModalOpen || reportOpen || techOpen || completionModalOpen
-  const spotlightVisible = !state.completed && !modalOpen && !spotlightDismissed
-
+  const hasGoal = state.events.some((e) => e.id.startsWith('guide-tech-'))
+  const step = reporterSpotlight({
+    reportOpen,
+    techOpen,
+    clockModalOpen,
+    status: state.status,
+    scorePracticed,
+    scoreEdited,
+    phaseChanged: state.phaseChanged,
+    playerSelected,
+    hasGoal,
+  })
+  const targetSelector = step.selector
+  const targetBox = measured?.selector === targetSelector ? measured : null
+  const spotlightVisible = !state.completed && !completionModalOpen && !spotlightDismissed
   useEffect(() => {
     if (!spotlightVisible) {
-      setTargetBox(null)
+      setMeasured(null)
       return
     }
     let alive = true
@@ -93,39 +88,66 @@ export default function NativeReporterGuidePage() {
       Taro.createSelectorQuery()
         .select(targetSelector)
         .boundingClientRect()
+        .select(`.native-dialog >>> ${targetSelector}`)
+        .boundingClientRect()
+        .select(`.native-record-board >>> ${targetSelector}`)
+        .boundingClientRect()
         .select(`.public-app >>> ${targetSelector}`)
         .boundingClientRect()
         .select(`.native-detail-host >>> ${targetSelector}`)
         .boundingClientRect()
         .exec((results: Array<Box | null>) => {
           if (!alive) return
+          clearTimeout(timer)
           const rect = results?.find((item) => inWindow(item))
           if (rect) {
-            setTargetBox({
-              left: rect.left,
-              top: rect.top,
-              width: rect.width,
-              height: rect.height,
+            setMeasured((previous) => {
+              if (
+                previous?.selector === targetSelector &&
+                Math.abs(previous.top - rect.top) < 0.5 &&
+                Math.abs(previous.left - rect.left) < 0.5 &&
+                Math.abs(previous.width - rect.width) < 0.5 &&
+                Math.abs(previous.height - rect.height) < 0.5
+              )
+                return previous
+              return {
+                selector: targetSelector,
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              }
             })
+            // The clock and result dialogs can finish resizing after the first measurement.
+            // Track their actual controls without issuing any scroll commands.
+            timer = setTimeout(measure, 420)
             return
           }
-          if (++samples < 24) timer = setTimeout(measure, 80)
+          timer = setTimeout(measure, Math.min(400, 80 + 40 * samples++))
         })
     }
     timer = setTimeout(measure, 90)
-    const onResize = () => measure()
+    const onResize = () => {
+      clearTimeout(timer)
+      timer = setTimeout(measure, 80)
+    }
     Taro.onWindowResize(onResize)
     return () => {
       alive = false
       if (timer) clearTimeout(timer)
       Taro.offWindowResize(onResize)
     }
-  }, [spotlightVisible, targetSelector, state.step, state.status, state.liveStreamUrl])
+  }, [spotlightVisible, targetSelector, clockModalOpen, techOpen, reportOpen])
 
   const clockHandlers = useMemo(
     () => ({
       score: [state.homeScore, state.awayScore] as const,
-      onScore: (home: number, away: number) => dispatch({ type: 'SET_SCORE', home, away }),
+      onScoreEdit: () => setScoreEdited(true),
+      onSelectPlayer: () => setPlayerSelected(true),
+      onScore: (home: number, away: number) => {
+        setScorePracticed(true)
+        dispatch({ type: 'SET_SCORE', home, away })
+      },
       onStart: () => {
         const next = reduceGuideMatch(state, { type: 'START_MATCH' })
         setState(next)
@@ -142,6 +164,9 @@ export default function NativeReporterGuidePage() {
         return createGuideMatchExperience(next).clock!
       },
       onReset: () => {
+        setScoreEdited(false)
+        setPlayerSelected(false)
+        setScorePracticed(false)
         const next = reduceGuideMatch(state, { type: 'RESET_TO_SCHEDULED' })
         setState(next)
         return createGuideMatchExperience(next).clock!
@@ -164,6 +189,10 @@ export default function NativeReporterGuidePage() {
     setTechOpen(false)
     setClockRequest(0)
     setCompletionModalOpen(false)
+    setReportOpen(false)
+    setScoreEdited(false)
+    setPlayerSelected(false)
+    setScorePracticed(false)
     setSpotlightDismissed(false)
     dispatch({ type: 'RESET' })
   }
@@ -177,7 +206,6 @@ export default function NativeReporterGuidePage() {
   }, techOpen)
   const handleTechClick = () => {
     setClockRequest(0)
-    dispatch({ type: 'OPEN_TECH' })
     setTechOpen(true)
   }
   const handleFinish = async () => {
@@ -191,165 +219,93 @@ export default function NativeReporterGuidePage() {
       dispatch({ type: 'TECH_GOALS', goals }),
     [dispatch],
   )
-  const guideClock = { initial: guideMatch.clock, guideHandlers: clockHandlers }
-  if (techOpen)
-    return (
-      <>
-        <PageMeta pageStyle="height:100%;overflow:hidden;" />
-        <PublicShell active="schedule" showBack nativeWorkbench>
-          <NativeTechnicalScreen
-            matchId={GUIDE_MATCH_ID}
-            guide={{
-              clockProps: guideClock,
-              onFinished: handleFinish,
-              onGoals,
-            }}
-          />
-        </PublicShell>
-        <NativeBackGuard />
-      </>
-    )
-
-  const w = windowInfo.windowWidth || 375
-  const h = windowInfo.windowHeight || 760
-  const safeTop = (windowInfo.statusBarHeight || 20) + 46
-  const safeBottom = windowInfo.safeArea?.bottom ? Math.max(0, h - windowInfo.safeArea.bottom) : 0
-  const boxCenterY = targetBox ? targetBox.top + targetBox.height / 2 : h / 2
-  const placeBelow = targetBox ? boxCenterY < h * 0.56 : false
-  const cardWidth = Math.min(w - 48, 460)
-  const cardLeft = Math.round((w - cardWidth) / 2)
-  const cardStyle = targetBox
-    ? placeBelow
-      ? `left:${cardLeft}px;width:${cardWidth}px;top:${Math.min(h - safeBottom - 230, targetBox.top + targetBox.height + 28)}px;`
-      : `left:${cardLeft}px;width:${cardWidth}px;bottom:${Math.min(h - safeTop - 160, h - targetBox.top + 28)}px;`
-    : `left:${cardLeft}px;width:${cardWidth}px;bottom:88px;`
-  const pointerX = targetBox
-    ? Math.max(28, Math.min(w - 28, targetBox.left + targetBox.width / 2))
-    : w / 2
-  const pointerStyle = targetBox
-    ? placeBelow
-      ? `left:${pointerX}px;top:${targetBox.top + targetBox.height + 8}px;`
-      : `left:${pointerX}px;top:${targetBox.top - 16}px;`
-    : ''
-
+  const guideClock = {
+    initial: guideMatch.clock,
+    guideHandlers: clockHandlers,
+    onDialogOpenChange: setClockModalOpen,
+  }
+  const dialogTitle = reportOpen ? '录入比赛信息' : clockModalOpen ? '赛况与比分' : null
+  const layer =
+    spotlightVisible && targetBox ? (
+      <SpotlightLayer
+        rects={[targetBox]}
+        window={windowInfo}
+        stepKey={step.selector}
+        page={`信息录入引导 · ${step.number + 1}/12`}
+        title={step.title}
+        body={step.hint}
+        caption={step.gesture ?? '点击高亮按钮继续'}
+        onSkip={() => setSpotlightDismissed(true)}
+      />
+    ) : null
   return (
-    <>
-      <PublicShell
-        active="schedule"
-        showBack
-        nativeBackActions={
-          <View className="native-recording-tools">
-            <Button
-              id="guide-target-record"
-              className="native-recording-tool"
-              onClick={() =>
-                state.status === 'FINISHED' ? setReportOpen(true) : setClockRequest((n) => n + 1)
-              }
-            >
-              <View className="native-recording-tool__pen" aria-hidden />
-              <Text>{state.status === 'FINISHED' ? '录入赛果' : '比赛录入'}</Text>
-            </Button>
-            {state.status !== 'FINISHED' && (
-              <NativeMatchClock
-                {...guideClock}
-                matchId={GUIDE_MATCH_ID}
-                teamNames={[
-                  guideMatch.homeTeam?.name || '待定',
-                  guideMatch.awayTeam?.name || '待定',
-                ]}
-                allowStart
-                allowLiveControls
-                openRequest={clockRequest}
-                onOpenTechnical={handleTechClick}
-                onFinished={handleFinish}
-                onDialogOpenChange={(open) => {
-                  setClockModalOpen(open)
-                  if (!open) {
-                    setClockRequest(0)
-                    dispatch({ type: 'ADVANCE_FROM_CLOCK' })
-                  }
-                }}
-              />
-            )}
-          </View>
-        }
-      >
-        <NativeMatchContent
-          match={guideMatch}
-          onUpdated={(updated) => {
-            dispatch({ type: 'SET_REVIEWS', reviews: updated.reviews })
-            if (updated.reviews.viewerReview) {
-              void Taro.showToast({ title: '已记录本次体验评分', icon: 'none' })
-            }
-          }}
-          onRefresh={async () => {}}
-          guide
-        />
-        {state.completed && (
-          <View className="native-reporter-guide__summary">
-            <View className="native-reporter-guide__summary-copy">
-              <Text className="native-reporter-guide__summary-title">已完成信息录入引导</Text>
-              <Text className="native-reporter-guide__summary-desc">
-                本页数据仅保留在本机，可继续测试打卡、评分、录入信息与技术统计，左滑即可退出。
-              </Text>
-            </View>
-            <Button className="native-button" onClick={handleReplayGuide}>
-              重来一遍
-            </Button>
-          </View>
-        )}
-      </PublicShell>
-
-      {spotlightVisible && targetBox && (
-        <RootPortal>
-          <View className="native-guide is-ready" style={`height:${h}px;`} catchMove>
-            {spotlightMasks(targetBox, w, h).map((maskStyle, idx) => (
-              <View
-                key={`mask-${idx}`}
-                className="native-guide__mask"
-                style={maskStyle}
-                catchMove
-              />
-            ))}
-            <View
-              className="native-guide__ring"
-              style={`left:${Math.max(4, targetBox.left - 6)}px;top:${Math.max(4, targetBox.top - 6)}px;width:${targetBox.width + 12}px;height:${targetBox.height + 12}px;`}
-            >
-              <View key={stepMeta.index} className="native-guide__pulse" />
-            </View>
-            <View className="native-guide__layer">
-              {pointerStyle && (
-                <View
-                  key={`pointer-${stepMeta.index}`}
-                  className={`native-guide__pointer${placeBelow ? '' : ' is-down'}`}
-                  style={pointerStyle}
+    <DialogSpotlight.Provider value={dialogTitle ? { title: dialogTitle, layer } : null}>
+      {techOpen ? (
+        <>
+          <PageMeta pageStyle="height:100%;overflow:hidden;" />
+          <PublicShell active="schedule" showBack nativeWorkbench>
+            <NativeTechnicalScreen
+              matchId={GUIDE_MATCH_ID}
+              guide={{
+                clockProps: guideClock,
+                onFinished: handleFinish,
+                onGoals,
+              }}
+            />
+          </PublicShell>
+        </>
+      ) : (
+        <PublicShell
+          active="schedule"
+          showBack
+          nativeBackActions={
+            <View className="native-recording-tools">
+              <Button
+                id="guide-target-record"
+                className="native-recording-tool"
+                onClick={() =>
+                  state.status === 'FINISHED' ? setReportOpen(true) : setClockRequest((n) => n + 1)
+                }
+              >
+                <View className="native-recording-tool__pen" aria-hidden />
+                <Text>{state.status === 'FINISHED' ? '录入赛果' : '比赛录入'}</Text>
+              </Button>
+              {state.status !== 'FINISHED' && (
+                <NativeMatchClock
+                  {...guideClock}
+                  matchId={GUIDE_MATCH_ID}
+                  teamNames={[
+                    guideMatch.homeTeam?.name || '待定',
+                    guideMatch.awayTeam?.name || '待定',
+                  ]}
+                  allowStart
+                  allowLiveControls
+                  openRequest={clockRequest}
+                  onOpenTechnical={handleTechClick}
+                  onFinished={handleFinish}
+                  onDialogOpenChange={(open) => {
+                    setClockModalOpen(open)
+                    if (!open) {
+                      setClockRequest(0)
+                    }
+                  }}
                 />
               )}
-              <View
-                key={`card-${stepMeta.index}`}
-                className={`native-guide__card native-guide__card--${placeBelow ? 'below' : 'above'}`}
-                style={cardStyle}
-              >
-                <View className="native-guide__meta">
-                  <Text className="native-guide__page">{stepMeta.badge}</Text>
-                  <Button
-                    className="native-guide__skip"
-                    hoverClass="is-pressed"
-                    onClick={() => setSpotlightDismissed(true)}
-                  >
-                    跳过引导
-                  </Button>
-                </View>
-                <Text className="native-guide__title">{stepMeta.title}</Text>
-                <Text className="native-guide__body">{stepMeta.hint}</Text>
-                <View className="native-guide__tap">
-                  <View className="native-guide__tap-dot" />
-                  <Text>点击高亮按钮继续</Text>
-                </View>
-              </View>
             </View>
-          </View>
-        </RootPortal>
+          }
+        >
+          <NativeMatchContent
+            match={guideMatch}
+            onUpdated={(updated) => {
+              dispatch({ type: 'SET_REVIEWS', reviews: updated.reviews })
+              if (updated.reviews.viewerReview) {
+                void Taro.showToast({ title: '已记录本次体验评分', icon: 'none' })
+              }
+            }}
+            onRefresh={async () => {}}
+            guide
+          />
+        </PublicShell>
       )}
 
       {reportOpen && (
@@ -365,7 +321,10 @@ export default function NativeReporterGuidePage() {
               fields,
               starters,
             })
-            if (action === 'CONFIRM_SCORE' || action === 'CONFIRM') setCompletionModalOpen(true)
+            if (action === 'CONFIRM_SCORE' || action === 'CONFIRM') {
+              setReportOpen(false)
+              setCompletionModalOpen(true)
+            }
             void Taro.showToast({
               title: action === 'CONFIRM_SCORE' ? '赛果已确认' : '信息已暂存',
               icon: 'none',
@@ -397,7 +356,9 @@ export default function NativeReporterGuidePage() {
           </Text>
         </NativeDialog>
       )}
+      {!dialogTitle && layer && <RootPortal>{layer}</RootPortal>}
+
       <NativeBackGuard />
-    </>
+    </DialogSpotlight.Provider>
   )
 }

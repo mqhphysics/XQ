@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   GUIDE_MATCH_ID,
-  GUIDE_STEPS,
+  reporterSpotlight,
   GUIDE_STREAM_URL,
   createGuideMatchExperience,
   createGuideReportWorkspace,
@@ -13,21 +13,20 @@ import {
 
 test('reporter guide uses real match entities without simulated wording and advances all steps', () => {
   const serialized = JSON.stringify({
-    steps: GUIDE_STEPS,
     match: createGuideMatchExperience(createInitialGuideMatch()),
     technical: createGuideTechnicalWorkspace(),
   })
   assert.equal(/模拟|演示|示范/.test(serialized), false)
 
   let state = createInitialGuideMatch()
-  assert.equal(state.step, 0)
   assert.equal(state.startersConfirmed, false)
-  assert.equal(GUIDE_STEPS.length, 4)
+  const guideMatch = createGuideMatchExperience(state)
+  assert.match(guideMatch.homeTeam!.crestUrl!, /^data:image\/svg\+xml;base64,/)
+  assert.notEqual(guideMatch.homeTeam!.crestUrl, guideMatch.awayTeam!.crestUrl)
 
   state = reduceGuideMatch(state, { type: 'START_MATCH', nowIso: '2026-11-26T04:00:00.000Z' })
   assert.equal(state.status, 'LIVE')
   assert.equal(state.livePhase, 'FIRST_HALF')
-  assert.equal(state.step, 1)
   const unrecorded = reduceGuideMatch(state, { type: 'FINISH' })
   assert.equal(unrecorded.homeScore, null)
   assert.equal(unrecorded.awayScore, null)
@@ -36,14 +35,9 @@ test('reporter guide uses real match entities without simulated wording and adva
   assert.equal(state.livePhase, 'HALF_TIME')
   assert.equal(state.phaseChanged, true)
 
-  state = reduceGuideMatch(state, { type: 'ADVANCE_FROM_CLOCK' })
-  assert.equal(state.step, 2)
-
   state = reduceGuideMatch(state, { type: 'SET_STREAM', url: GUIDE_STREAM_URL })
   assert.equal(state.liveStreamUrl, GUIDE_STREAM_URL)
-  assert.equal(state.step, 2)
 
-  state = reduceGuideMatch(state, { type: 'OPEN_TECH' })
   assert.equal(state.completed, false)
   state = reduceGuideMatch(state, {
     type: 'SET_PHASE',
@@ -96,7 +90,6 @@ test('reporter guide uses real match entities without simulated wording and adva
   assert.equal(state.startersConfirmed, true)
   assert.equal(state.homeScore, 1)
   assert.equal(state.awayPenaltyScore, 4)
-  assert.equal(state.step, 3)
 
   state = reduceGuideMatch(state, {
     type: 'SET_REVIEWS',
@@ -122,4 +115,41 @@ test('reporter guide uses real match entities without simulated wording and adva
   assert.equal(technical.teams.length, 2)
 
   assert.equal(state.completed, true)
+})
+
+test('the existing spotlight follows each actual control through the modal, board and result', () => {
+  const view = {
+    reportOpen: false,
+    techOpen: false,
+    clockModalOpen: false,
+    status: 'SCHEDULED' as 'SCHEDULED' | 'LIVE' | 'FINISHED',
+    scorePracticed: false,
+    scoreEdited: false,
+    phaseChanged: false,
+    playerSelected: false,
+    hasGoal: false,
+  }
+  const observe = (n: number) => assert.equal(reporterSpotlight(view).number, n)
+  observe(1)
+  view.clockModalOpen = true
+  observe(2)
+  view.status = 'LIVE'
+  observe(3)
+  view.scoreEdited = true
+  observe(4)
+  view.scorePracticed = true
+  observe(5)
+  view.phaseChanged = true
+  observe(6)
+  view.techOpen = true
+  view.clockModalOpen = false
+  observe(7)
+  view.playerSelected = true
+  observe(8)
+  view.hasGoal = true
+  observe(9)
+  view.clockModalOpen = true
+  observe(10)
+  view.reportOpen = true
+  observe(11)
 })

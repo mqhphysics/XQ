@@ -51,7 +51,9 @@ test('entity schedule formats month headers, datetimes, sub-meta, and compact ap
   assert.equal(formatEntityRowDateTime('2026-10-25T04:20:00Z'), '10-25 12:20')
   assert.equal(formatEntityRowDateTime(null), '时间待定')
   assert.equal(
-    formatEntityRowSubMeta(makeMatch('m1', { scheduledStartAt: '2026-10-25T04:20:00Z', groupName: 'B组' })),
+    formatEntityRowSubMeta(
+      makeMatch('m1', { scheduledStartAt: '2026-10-25T04:20:00Z', groupName: 'B组' }),
+    ),
     '周日 计科杯 B组',
   )
   assert.equal(
@@ -70,7 +72,7 @@ test('entity schedule formats month headers, datetimes, sub-meta, and compact ap
   assert.equal(compactAppearanceTag('已出场'), '已出场')
 })
 
-test('entity schedule orders ascending by month (TBD last), deduplicates, and focuses nearest upcoming', () => {
+test('entity schedule orders ascending by month (TBD last), deduplicates, and focuses the active calendar month', () => {
   const pastSep = makeMatch('sep', {
     status: 'FINISHED',
     homeScore: 1,
@@ -113,7 +115,7 @@ test('entity schedule orders ascending by month (TBD last), deduplicates, and fo
   assert.equal(grouped.groups[2]?.matches[0]?.resultStatus, 'UNCONFIRMED')
 })
 
-test('live match takes focus priority, and all-finished schedules target the most recent dated month', () => {
+test('live matches within the target month are preferred and older schedules use the latest dated month', () => {
   const past = makeMatch('p1', {
     status: 'FINISHED',
     scheduledStartAt: '2026-10-15T04:00:00Z',
@@ -202,7 +204,9 @@ test('resolveEntityScorePill colors win/draw/loss from team and joint-team persp
     tone: 'upcoming',
   })
   assert.deepEqual(
-    resolveEntityScorePill(makeMatch('l1', { status: 'LIVE', homeScore: 1, awayScore: 0 }), ['home']),
+    resolveEntityScorePill(makeMatch('l1', { status: 'LIVE', homeScore: 1, awayScore: 0 }), [
+      'home',
+    ]),
     { label: '1-0', penaltyText: null, tone: 'live' },
   )
   assert.deepEqual(resolveEntityScorePill(makeMatch('p1', { status: 'POSTPONED' }), ['home']), {
@@ -230,4 +234,18 @@ test('groupEntitySchedule infers group round numbers as fallback when server rou
   assert.equal(grouped.inferredRounds.r2, '第2轮')
   assert.equal(formatEntityRowSubMeta(m1, grouped.inferredRounds.r1), '周二 计科杯 B组第1轮')
   assert.equal(formatEntityRowSubMeta(m2, grouped.inferredRounds.r2), '周六 计科杯 B组第2轮')
+})
+
+test('month anchor changes on the 15th, including across New Year', () => {
+  const matches = ['2026-11', '2026-12', '2027-01'].map((m) =>
+    makeMatch(m, { scheduledStartAt: m + '-20T04:20:00Z' }),
+  )
+  for (const [date, month] of [
+    ['2026-11-30', '2026-11'],
+    ['2026-12-14', '2026-11'],
+    ['2026-12-15', '2026-12'],
+    ['2027-01-14', '2026-12'],
+    ['2027-01-15', '2027-01'],
+  ] as const)
+    assert.equal(groupEntitySchedule(matches, date).initialFocusMonth, month)
 })

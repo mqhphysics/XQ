@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" rx="100" fill="#7d6337"/><circle cx="256" cy="226" r="168" fill="none" stroke="#b9d3bb" stroke-width="2" opacity=".45"/><g fill="none" stroke="#f7f4df" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"><path d="m177 210 158-55v155l-158-55zM177 210h-25v45h25m38 14 10 51h40l-22-61"/></g><text x="256" y="422" text-anchor="middle" font-family="Microsoft YaHei,sans-serif" font-size="44" font-weight="700" letter-spacing="8" fill="#f7f4df">晓球</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="0 0 128 128">
+ <rect width="128" height="128" fill="#194b3c"/>
+ <path d="M35 54c22 0 41-6 55-19 2-2 5-1 5 2v56c0 3-3 4-5 2-13-12-32-18-55-18z" fill="#fff1cc"/>
+ <path d="M34 55h-4a6 6 0 0 0-6 6v9a6 6 0 0 0 6 6h4zM41 80l4 16c1 4 3 6 7 6h6l-6-21z" fill="#e3b66a"/>
+ <path d="M88 43v42" stroke="#194b3c" stroke-width="3" stroke-linecap="round"/>
+ <path d="M104 54l6-3m-6 14h7m-7 11 6 3" fill="none" stroke="#e3b66a" stroke-width="4" stroke-linecap="round"/>
+</svg>

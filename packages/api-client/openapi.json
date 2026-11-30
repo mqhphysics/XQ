@@ -2935,7 +2935,7 @@
             }
           }
         },
-        "summary": "读取完整公开球员档案与赛季数据",
+        "summary": "读取公开球员档案、历届累计数据及赛程",
         "tags": [
           "experience"
         ]
@@ -10022,7 +10022,7 @@
   "info": {
     "title": "晓球 API",
     "description": "",
-    "version": "0.9.17",
+    "version": "0.9.18",
     "contact": {}
   },
   "tags": [],
