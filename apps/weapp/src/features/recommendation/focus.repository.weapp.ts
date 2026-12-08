@@ -24,9 +24,7 @@ export async function loadNativeFocusPool(tournamentId: string) {
       campusRepository.catalog(),
       productRepository.getPublicSchedule(),
     ])
-    const related = new Map(
-      nativeFocusTournaments(catalog, tournamentId).map((c) => [c.id, c]),
-    )
+    const related = new Map(nativeFocusTournaments(catalog, tournamentId).map((c) => [c.id, c]))
     const pool = schedule.schedule
       .filter((match) => related.has(match.tournamentId))
       .map((match) => {
@@ -37,7 +35,8 @@ export async function loadNativeFocusPool(tournamentId: string) {
           focusCupName: comp.cupName,
         }
       })
-    return nativeFocusMatches(pool)
+    const fallback = nativeFocusMatches(pool)
+    return fallback.length ? fallback : ranked
   } catch {
     return ranked
   }

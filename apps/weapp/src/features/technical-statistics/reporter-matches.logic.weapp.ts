@@ -72,8 +72,7 @@ export function selectOngoingReporterTournaments<T extends ReporterTournamentCan
   },
   authorized: readonly T[],
 ): T[] {
-  const active = authorized.filter((t) => t.status !== 'COMPLETED')
-  const pool = active.length ? active : authorized
+  const pool = authorized.filter((t) => t.status === 'PUBLISHED')
   if (!pool.length) return []
   const anchor = pool.find((t) => t.id === catalog.defaultTournamentId) ?? pool[0]!
   const anchorCup = catalog.competitions.find(
@@ -87,9 +86,9 @@ export function selectOngoingReporterTournaments<T extends ReporterTournamentCan
           (c) => c.id === t.competitionDefinitionId && c.cupName === anchorCup,
         ),
     )
-    if (siblings.length > 1) return siblings
+    return siblings
   }
-  return active.length ? active : [...pool]
+  return [anchor]
 }
 
 export function reporterTournamentTag(tournamentName: string, multipleCups: boolean): string {
@@ -114,4 +113,20 @@ export function sortReporterMatches<T extends ReporterMatchState>(matches: T[], 
     if (!Number.isFinite(right)) return -1
     return Math.abs(left - now) - Math.abs(right - now) || right - left
   })
+}
+
+export function combineReporterResults<T extends ReporterMatchState>(
+  targets: readonly { name: string }[],
+  results: readonly PromiseSettledResult<T[]>[],
+) {
+  const matches: T[] = []
+  const failures: string[] = []
+  for (const [index, result] of results.entries()) {
+    if (result.status === 'fulfilled') matches.push(...result.value)
+    else {
+      const reason = result.reason instanceof Error ? result.reason.message : '赛程读取失败'
+      failures.push(`${targets[index]!.name}：${reason}`)
+    }
+  }
+  return { matches: sortReporterMatches(matches), error: failures.join('；') }
 }

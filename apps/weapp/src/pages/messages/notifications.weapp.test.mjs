@@ -14,7 +14,8 @@ test('older notification pages survive silent refresh and returning; only explic
   let cursor = 0,
     show,
     hide,
-    summaryRefreshes = 0
+    summaryRefreshes = 0,
+    token = 'token'
   const take = (initial) => {
     const index = cursor++
     if (!(index in slots)) slots[index] = initial()
@@ -113,11 +114,13 @@ test('older notification pages survive silent refresh and returning; only explic
             summaryRefreshes++
           },
         }
-      if (name.endsWith('/session')) return { readSession: () => ({ accessToken: 'token' }) }
+      if (name.endsWith('/session'))
+        return { readSession: () => (token ? { accessToken: token } : null) }
       if (name.endsWith('/product.format')) return { formatRelativeTime: () => '刚刚' }
       if (name.endsWith('/badge.logic')) return { messageActorLabel: () => '用户' }
       return {
         NativeSocialPage: 'Page',
+        NativeRefreshIndicator: 'RefreshIndicator',
         UserAvatar: 'Avatar',
         DataState: 'DataState',
         MessageBadge: 'Badge',
@@ -179,4 +182,12 @@ test('older notification pages survive silent refresh and returning; only explic
   tree = render()
   assert.equal(tree.filter((node) => node.props?.className === 'native-message-notice').length, 1)
   assert.equal(tree.find((node) => node.props?.className === 'native-message-notice').key, 'fresh')
+  token = ''
+  tree.find((node) => node.type === 'ScrollView').props.onRefresherRefresh()
+  tree = render()
+  assert.equal(tree.find((node) => node.type === 'ScrollView').props.refresherTriggered, false)
+  assert.equal(
+    tree.some((node) => node.props?.className === 'native-message-notice'),
+    false,
+  )
 })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canReportMatch, managedTeamIds } from './entry-scope.ts'
+import { canReportMatch, managedTeamIds, reporterTournaments } from './entry-scope.ts'
 
 test('report selection requires a real matching object scope and never treats TEAM as a report grant', () => {
   const match = { id: 'match-one', tournamentId: 'cup-one' }
@@ -55,4 +55,43 @@ test('captain workspace entries only use explicit TEAM scopes; organization admi
     }),
     [],
   )
+})
+test('a single-match assignment only adds its own tournament to the picker', async () => {
+  const cups = ['a', 'b', 'c'].map((id) => ({ id }))
+  let reads = 0
+  const read = async () => {
+    reads++
+    return {
+      schedule: [
+        { id: 'mine', tournamentId: 'b' },
+        { id: 'other', tournamentId: 'c' },
+      ],
+    }
+  }
+  assert.deepEqual(
+    await reporterTournaments(
+      cups,
+      {
+        enabled: true,
+        reason: null,
+        scopes: [
+          { type: 'MATCH', id: 'mine' },
+          { type: 'TOURNAMENT', id: 'a' },
+        ],
+      },
+      'org',
+      read,
+    ),
+    cups.slice(0, 2),
+  )
+  assert.deepEqual(
+    await reporterTournaments(
+      cups,
+      { enabled: true, reason: null, scopes: [{ type: 'ORGANIZATION', id: 'org' }] },
+      'org',
+      read,
+    ),
+    cups,
+  )
+  assert.equal(reads, 1)
 })

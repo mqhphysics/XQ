@@ -29,16 +29,16 @@ const DESIGN_MONTH_HEADER_HEIGHT = 58
 const DESIGN_ENTITY_ROW_HEIGHT = 108
 
 function EntityCrest({ team }: { team: TeamSummary | null }) {
-  const [failed, setFailed] = useState(false)
+  const [failedSrc, setFailedSrc] = useState<string>()
   const rawSrc = resolveMediaUrl(team?.crestUrl ?? (team ? demoCrestUrl(team.teamCode) : null))
   const src = sizedMediaUrl(rawSrc, 96) ?? rawSrc
   if (!team) return <TbdCrest className="native-entity-row__crest" size="small" />
-  return src && !failed ? (
+  return src && src !== failedSrc ? (
     <Image
       className="native-entity-row__crest"
       mode="aspectFit"
       src={src}
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
     />
   ) : (
     <TbdCrest className="native-entity-row__crest" size="small" />

@@ -53,9 +53,11 @@ export function useTechnicalRecorder(matchId: string) {
   const merge = (fresh: TechnicalWorkspace) => {
     if (fresh.matchId !== matchId || fresh.recorderUserId !== owner.current?.user.id)
       throw Error('统计记录归属不匹配')
+    if (server.current && fresh.version < server.current.version) return false
     const known = new Set(fresh.operations.map((x) => x.id))
     pending.current = pending.current.filter((x) => !known.has(x.id))
     server.current = fresh
+    return true
   }
   const sync = async () => {
     if (
@@ -129,7 +131,7 @@ export function useTechnicalRecorder(matchId: string) {
     try {
       const next = await technicalApi.load(matchId)
       if (!sameOwner() || !alive.current) return
-      merge(next)
+      if (!merge(next)) return
       technicalState([...next.operations, ...pending.current])
       setError('')
       publish()
@@ -206,6 +208,7 @@ export function useTechnicalRecorder(matchId: string) {
       publish()
       return
     }
+    const discarded = new Set(pending.current.map((operation) => operation.id))
     const decision = await Taro.showModal({
       title: '采用云端记录',
       content: '将放弃本机尚未同步的操作。已同步的记录不会删除，本机草稿会保留一份备份。',
@@ -219,11 +222,14 @@ export function useTechnicalRecorder(matchId: string) {
         pending: pending.current,
       })
       const fresh = await technicalApi.load(matchId)
-      if (!sameOwner()) return
-      pending.current = []
-      server.current = fresh
+      if (!sameOwner() || !alive.current) return
+      merge(fresh)
+      const remaining = pending.current.filter((operation) => !discarded.has(operation.id))
+      technicalState([...server.current.operations, ...remaining])
+      pending.current = remaining
       setError('')
       publish()
+      void sync()
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : '恢复失败，本机记录仍保留')
     }

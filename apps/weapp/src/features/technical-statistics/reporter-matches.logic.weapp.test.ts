@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   COMBINED_ONGOING_TOURNAMENT_ID,
+  combineReporterResults,
   filterReporterMatches,
   reporterTournamentTag,
   selectOngoingReporterTournaments,
@@ -117,4 +118,30 @@ test('selectOngoingReporterTournaments groups men and women ongoing cups cleanly
   )
   assert.equal(reporterTournamentTag('计科杯（女足）·2026', false), '女足')
   assert.equal(reporterTournamentTag('计科杯（男足）·2026', true), '计科杯男足')
+  const archivedWomen = authorized.map((t) =>
+    t.id === 'cs-women' ? { ...t, status: 'ARCHIVED' } : t,
+  )
+  assert.deepEqual(
+    selectOngoingReporterTournaments(catalog, archivedWomen).map((t) => t.id),
+    ['cs-men'],
+  )
+  assert.deepEqual(
+    selectOngoingReporterTournaments(
+      catalog,
+      authorized.map((t) => ({ ...t, status: 'ARCHIVED' })),
+    ),
+    [],
+  )
+})
+test('one failed cup remains actionable without hiding the other cup’s tasks', () => {
+  const live = item('live', 'LIVE', '2026-12-08')
+  const result = combineReporterResults(
+    [{ name: '男足' }, { name: '女足' }],
+    [
+      { status: 'fulfilled', value: [live] },
+      { status: 'rejected', reason: new Error('网络超时') },
+    ],
+  )
+  assert.deepEqual(result.matches, [live])
+  assert.equal(result.error, '女足：网络超时')
 })

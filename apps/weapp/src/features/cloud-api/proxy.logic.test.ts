@@ -262,3 +262,42 @@ test('read gateway errors retry within the shared budget and preserve the final 
     assert.equal(calls, 1)
   }
 })
+
+test('slow cloud reads share a single timeout across attempts and do not retry after resuming past it', async () => {
+  let clock = 0
+  const timeouts: number[] = []
+  const request = createCloudApiRequester(
+    async (options) => {
+      timeouts.push(options.timeout)
+      clock += 2200
+      return reply(502)
+    },
+    configuration,
+    {
+      now: () => clock,
+      wait: async (ms) => {
+        clock += ms
+      },
+    },
+  )
+  const url = configuration.apiBaseUrl + '/public/schedule'
+  assert.equal(((await request({ url, timeout: 5600 })) as { statusCode: number }).statusCode, 502)
+  assert.deepEqual(timeouts, [5600, 2600])
+
+  let attempts = 0
+  const resumed = createCloudApiRequester(
+    async () => {
+      attempts++
+      throw Error('network timeout')
+    },
+    configuration,
+    {
+      now: () => clock,
+      wait: async () => {
+        clock += 30000
+      },
+    },
+  )
+  await assert.rejects(resumed({ url, timeout: 8000 }), /timeout/)
+  assert.equal(attempts, 1)
+})

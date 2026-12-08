@@ -48,17 +48,23 @@ function NotificationCategory({ category }: { category: MessageCategory }) {
     paginated = useRef(false)
   const load = useCallback(
     async (silent = false, reset = false) => {
-      if (initialized.current && !reset && (!silent || paginated.current || moreLock.current)) {
-        void refreshInbox()
-        return
-      }
-      const token = readSession()?.accessToken,
-        ticket = ++sequence.current
+      const token = readSession()?.accessToken
       if (!token) {
+        sequence.current++
+        initialized.current = false
+        paginated.current = false
+        setRefreshing(false)
+        setItems([])
+        setCursor(null)
         setLoading(false)
         setError('请先登录后查看消息')
         return
       }
+      if (initialized.current && !reset && (!silent || paginated.current || moreLock.current)) {
+        void refreshInbox()
+        return
+      }
+      const ticket = ++sequence.current
       if (!silent) setLoading(true)
       try {
         const data = await messageRepository.notifications(category)

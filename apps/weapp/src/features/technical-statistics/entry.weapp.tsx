@@ -4,14 +4,14 @@ import Taro, { useDidHide, useDidShow } from '@tarojs/taro'
 import { NativeDialog } from '../../components/native-ui/index.weapp'
 import { NativeDetailActiveContext } from '../native-navigation/detail-context.weapp'
 import { productConfigRepository } from '../product-config/product-config.repository'
-import { canReportMatch } from '../identity/entry-scope'
+import { canReportMatch, reporterTournaments } from '../identity/entry-scope'
 import { openOfficialAppeal } from '../messages/official-appeal.weapp'
 import { useNativeCurrentUser } from '../product/current-user.weapp'
 import { NativeMatchClock } from '../readonly-match/clock.weapp'
 import { nativeRecordingFinished } from './recording-events.weapp'
 import { NativeMatchReportDialog } from '../match-report/editor.weapp'
 import { openNativeTechnical } from '../native-navigation/index.weapp'
-import { request } from '../product/product.repository'
+import { productRepository, request } from '../product/product.repository'
 import { campusRepository } from '../campus/campus.repository.h5'
 import { realTournaments } from '../product/competition-scope.weapp'
 import { openMatch } from '../product/match-navigation'
@@ -21,10 +21,10 @@ import type { MatchExperienceResponse } from '../product/product.types'
 import type { AccountCapabilities } from '../../../../../packages/contracts/src/product-config'
 import {
   COMBINED_ONGOING_TOURNAMENT_ID,
+  combineReporterResults,
   filterReporterMatches,
   reporterTournamentTag,
   selectOngoingReporterTournaments,
-  sortReporterMatches,
   reporterMatchKind,
   reporterMatchLabel,
 } from './reporter-matches.logic.weapp'
@@ -336,30 +336,31 @@ export function NativeReporterMatches({
   const [selected, setSelected] = useState(''),
     [matches, setMatches] = useState<EntryMatch[]>([]),
     [error, setError] = useState(''),
-    [loading, setLoading] = useState(false)
+    [listLoading, setLoading] = useState(false)
+  const [catalogAttempt, setCatalogAttempt] = useState(0)
+  const [catalogLoading, setCatalogLoading] = useState(true)
+  const loading = listLoading || catalogLoading
   const [attempt, setAttempt] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const [query, setQuery] = useState('')
   const [pendingOnly, setPendingOnly] = useState(false)
   useEffect(() => {
     let alive = true
-    setLoading(true)
+    setCatalogLoading(true)
+    setError('')
     void Promise.all([campusRepository.catalog(), productConfigRepository.getCapabilities()])
-      .then(([data, capabilities]) => {
+      .then(async ([data, capabilities]) => {
         if (!alive) return
         const capability = capabilities.actions['matchReports.write']
         if (!capabilities.modules.matchReporting?.enabled || !capability?.enabled)
           throw Error(capability?.reason || '当前没有比赛记录权限')
-        const tournaments = realTournaments(data).filter(
-          (t) =>
-            t.status !== 'DRAFT' &&
-            capability.scopes.some(
-              (s) =>
-                (s.type === 'ORGANIZATION' && s.id === capabilities.organizationId) ||
-                (s.type === 'TOURNAMENT' && s.id === t.id) ||
-                s.type === 'MATCH',
-            ),
+        const tournaments = await reporterTournaments(
+          realTournaments(data),
+          capability,
+          capabilities.organizationId,
+          () => productRepository.getPublicSchedule(undefined, true),
         )
+        if (!alive) return
         const ongoing = selectOngoingReporterTournaments(data, tournaments)
         const hasCombined = ongoing.length > 1
         const pickerList = hasCombined
@@ -370,19 +371,21 @@ export function NativeReporterMatches({
         setCatalog(pickerList)
         setSelected((current) => {
           if (current && pickerList.some((t) => t.id === current)) return current
-          return hasCombined ? COMBINED_ONGOING_TOURNAMENT_ID : tournaments[0]?.id || ''
+          return hasCombined
+            ? COMBINED_ONGOING_TOURNAMENT_ID
+            : ongoing[0]?.id || tournaments[0]?.id || ''
         })
       })
       .catch((issue) => {
         if (alive) setError(issue instanceof Error ? issue.message : '比赛读取失败')
       })
       .finally(() => {
-        if (alive) setLoading(false)
+        if (alive) setCatalogLoading(false)
       })
     return () => {
       alive = false
     }
-  }, [attempt])
+  }, [catalogAttempt])
   useEffect(() => {
     if (!selected || !caps) return
     let alive = true
@@ -402,20 +405,12 @@ export function NativeReporterMatches({
     ).size
     const loadOneTournament = async (target: { id: string; name: string }) => {
       const [data, overview] = await Promise.all([
-        request<{ schedule: EntryMatch[] }>(
-          `/public/tournaments/${encodeURIComponent(target.id)}/competition-data`,
-        )
-          .then((competition) => ({ matches: competition.schedule }))
-          .catch(() =>
-            request<{ matches: EntryMatch[] }>(
-              `/public/tournaments/${encodeURIComponent(target.id)}/schedule`,
-            ),
-          ),
+        productRepository.getPublicSchedule(target.id, true),
         technicalApi.overview(target.id),
       ])
       const recorded = new Map(overview.items.map((item) => [item.matchId, item]))
       const tag = isCombined ? reporterTournamentTag(target.name, cupCount > 1) : ''
-      return data.matches
+      return data.schedule
         .filter((match) =>
           canReportMatch(caps.actions['matchReports.write'], caps.organizationId, {
             id: match.id,
@@ -438,16 +433,9 @@ export function NativeReporterMatches({
     void Promise.allSettled(targets.map((target) => loadOneTournament(target)))
       .then((results) => {
         if (!alive) return
-        const merged: EntryMatch[] = []
-        let firstError = ''
-        for (const res of results) {
-          if (res.status === 'fulfilled') merged.push(...res.value)
-          else if (!firstError) {
-            firstError = res.reason instanceof Error ? res.reason.message : '赛程读取失败'
-          }
-        }
-        if (!merged.length && firstError) setError(firstError)
-        else setMatches(sortReporterMatches(merged))
+        const result = combineReporterResults(targets, results)
+        setMatches(result.matches)
+        setError(result.error)
       })
       .finally(() => {
         if (alive) setLoading(false)
@@ -498,7 +486,9 @@ export function NativeReporterMatches({
       {error && (
         <>
           <Text className="native-error">{error}</Text>
-          <Button onClick={() => setAttempt((x) => x + 1)}>重试</Button>
+          <Button onClick={() => (caps ? setAttempt : setCatalogAttempt)((x) => x + 1)}>
+            重试
+          </Button>
         </>
       )}
       {!loading && !error && !matches.length && (

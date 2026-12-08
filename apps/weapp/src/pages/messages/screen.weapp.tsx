@@ -71,13 +71,16 @@ function MessageHome() {
     const token = readSession()?.accessToken,
       ticket = ++sequence.current
     if (!token) {
+      setRefreshing(false)
+      setItems([])
+      setOfficialAccounts([])
       setError('请先登录后查看消息')
       setLoading(false)
       return
     }
     if (!silent) setLoading(true)
     try {
-      const [result] = await Promise.all([productRepository.getConversations(), refreshInbox()])
+      const [result] = await Promise.all([productRepository.getConversations(true), refreshInbox()])
       if (ticket !== sequence.current || token !== readSession()?.accessToken) return
       setItems(result?.items ?? [])
       setOfficialAccounts(result?.officialAccounts ?? [])
@@ -110,9 +113,11 @@ function MessageHome() {
     try {
       const value = await messageRepository.readAll()
       if (token !== readSession()?.accessToken) return
+      sequence.current++
       acceptInboxSummary(value, token)
       setItems((previous) => previous.map((item) => ({ ...item, unreadCount: 0 })))
       setOfficialAccounts((previous) => previous.map((item) => ({ ...item, unreadCount: 0 })))
+      void load(true)
       void Taro.showToast({ title: '全部消息已读', icon: 'none' })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '标记失败，请重试')

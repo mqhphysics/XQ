@@ -418,7 +418,8 @@ export const productRepository = {
     request<{ items: MessageUser[] }>(
       `/messages/directory${query.trim() ? `?query=${encodeURIComponent(query.trim())}` : ''}`,
     ),
-  getConversations: () => request<ConversationListResponse>('/messages/conversations'),
+  getConversations: (refresh = false) =>
+    request<ConversationListResponse>('/messages/conversations', { refresh }),
   getMessages: (conversationId: string) =>
     request<MessageListResponse>(`/messages/conversations/${encodeURIComponent(conversationId)}`),
   readConversation: (conversationId: string) =>
@@ -502,8 +503,18 @@ export function invalidateNativeProductReads() {
   }
 }
 
-export function notifyAcceptedClock(matchId: string, clock: MatchClockDto, score?: { homeScore?: number; awayScore?: number }) {
-  updateCachedSchedule(productGetCache, nativeKey('/public/schedule', readSession()), matchId, clock, score)
+export function notifyAcceptedClock(
+  matchId: string,
+  clock: MatchClockDto,
+  score?: { homeScore?: number; awayScore?: number },
+) {
+  updateCachedSchedule(
+    productGetCache,
+    nativeKey('/public/schedule', readSession()),
+    matchId,
+    clock,
+    score,
+  )
   Taro.eventCenter.trigger(nativeMatchReportChanged)
   return clock
 }
@@ -517,6 +528,12 @@ bindGetCacheStore(productGetCache, { remember: rememberTournamentId, known: know
 
 const inFlight = new Map<string, Promise<unknown>>()
 let nativeReadGeneration = 0
+let messageReadGeneration = 0
+const isMessageRead = (path: string) => /^\/(?:messages|me\/message-center)(?:[/?]|$)/.test(path)
+const nativeGenerationFor = (path: string) =>
+  isMessageRead(path)
+    ? `${nativeReadGeneration}:${messageReadGeneration}`
+    : String(nativeReadGeneration)
 
 function readEtag(header: Record<string, string> | undefined): string | undefined {
   const value = header?.etag ?? header?.ETag
@@ -652,12 +669,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   }
   if (cached && !options.refresh && !cached.dirty && Date.now() - cached.at <= STALE_GET_MS) {
     rememberFromBody(path, cached.data)
-    const generation = h5 ? undefined : nativeReadGeneration
+    const generation = h5 ? undefined : nativeGenerationFor(path)
     void revalidateGet<T>(path, key, session, options, h5, generation).catch(() => undefined)
     return cached.data
   }
   if (key) {
-    const generation = h5 ? undefined : nativeReadGeneration
+    const generation = h5 ? undefined : nativeGenerationFor(path)
     const operationKey = h5 ? key : `${generation}:${key}`
     const pending = inFlight.get(operationKey)
     if (pending) return pending as Promise<T>
@@ -680,7 +697,7 @@ async function fetchProduct<T>(
   options: RequestOptions,
   cached: ReturnType<typeof productGetCache.read<T>>,
   h5: boolean,
-  nativeGeneration?: number,
+  nativeGeneration?: string,
 ): Promise<T> {
   const response = await apiRequest<T>({
     url: `${getApiBaseUrl()}${path}`,
@@ -713,13 +730,13 @@ async function fetchProduct<T>(
   if (
     !h5 &&
     method === 'GET' &&
-    nativeGeneration !== nativeReadGeneration &&
+    nativeGeneration !== nativeGenerationFor(path) &&
     response.statusCode >= 200 &&
     response.statusCode < 400
   )
     return request<T>(path, options)
   if (response.statusCode === 304 && cached) {
-    if (h5 || nativeGeneration === nativeReadGeneration)
+    if (h5 || nativeGeneration === nativeGenerationFor(path))
       productGetCache.put(key, cached.data, cached.etag)
     return cached.data
   }
@@ -735,7 +752,7 @@ async function fetchProduct<T>(
       retryAfter(response.data),
     )
   }
-  if (key && (h5 || nativeGeneration === nativeReadGeneration)) {
+  if (key && (h5 || nativeGeneration === nativeGenerationFor(path))) {
     productGetCache.put(key, response.data, readEtag(response.header))
     rememberFromBody(path, response.data)
   } else if (
@@ -754,6 +771,15 @@ async function fetchProduct<T>(
 }
 
 function invalidateMutationScope(path: string, h5: boolean): void {
+  if (
+    /^\/(?:messages\/conversations\/[^/]+\/read|me\/message-center\/(?:read-all|groups\/[^/]+\/read))$/.test(
+      path,
+    )
+  ) {
+    if (!h5) messageReadGeneration++
+    productGetCache.markStaleMatching((key) => isMessageRead(key.slice(key.indexOf(' ') + 1)))
+    return
+  }
   if (!h5) nativeReadGeneration++
   if (/^\/(?:auth\/(?:login|register|logout|password)|me\/email|account)/.test(path)) {
     productGetCache.markStale()
@@ -824,7 +850,7 @@ async function revalidateGet<T>(
   session: AuthSession | null | undefined,
   options: RequestOptions,
   h5: boolean,
-  nativeGeneration?: number,
+  nativeGeneration?: string,
 ) {
   const operationKey = h5 ? key : `${nativeGeneration}:${key}`
   if (inFlight.has(operationKey)) return
@@ -845,7 +871,7 @@ async function revalidateGet<T>(
       ) {
         throw new ProductApiError('账号已切换，请重新读取', 409)
       }
-      if (nativeGeneration !== nativeReadGeneration) return request<T>(path, options)
+      if (nativeGeneration !== nativeGenerationFor(path)) return request<T>(path, options)
     }
     if (response.statusCode === 304 && cached) {
       productGetCache.put(key, cached.data, cached.etag)

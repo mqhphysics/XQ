@@ -93,6 +93,7 @@ export function isTransientCloudFailure(error: unknown): boolean {
 type RetryOptions = {
   delays?: readonly number[]
   wait?: (ms: number) => Promise<void>
+  now?: () => number
 }
 
 // Repositories call this transport explicitly. No global Taro interceptor or
@@ -107,30 +108,36 @@ export function createCloudApiRequester(
     wait = retry.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   return async (options: ProxyRequest) => {
     const repeatable = readMethods.has((options.method || 'GET').toUpperCase())
+    const now = retry.now ?? Date.now
+    const budget = Math.max(500, Math.min(30000, options.timeout || 8000))
+    const deadline = now() + budget
+    const waitForRetry = async (attempt: number) => {
+      const delay = delays[attempt]
+      if (!repeatable || delay === undefined || deadline - now() - delay < 500) return false
+      await wait(delay)
+      return deadline - now() >= 500
+    }
     for (let attempt = 0; ; attempt++) {
       try {
         const response = await transport({
-          requestParams: options,
+          requestParams: { ...options, timeout: attempt === 0 ? budget : deadline - now() },
           proceed: async () => {
             throw new Error('请求不属于已配置的晓球 API')
           },
         })
         if (
-          repeatable &&
-          attempt < delays.length &&
           response &&
           typeof response === 'object' &&
           'statusCode' in response &&
-          [502, 503, 504].includes(Number(response.statusCode))
+          [502, 503, 504].includes(Number(response.statusCode)) &&
+          (await waitForRetry(attempt))
         ) {
-          await wait(delays[attempt]!)
           continue
         }
         return response
       } catch (error) {
         /* Only idempotent reads are replayed, after a short growing pause (0.8s, 1.6s, 3s). */
-        if (repeatable && attempt < delays.length && isTransientCloudFailure(error)) {
-          await wait(delays[attempt]!)
+        if (isTransientCloudFailure(error) && (await waitForRetry(attempt))) {
           continue
         }
         throw new CloudApiConnectionError(error)

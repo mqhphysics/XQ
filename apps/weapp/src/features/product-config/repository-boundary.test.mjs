@@ -184,6 +184,36 @@ test('WeChat coalesces concurrent reads, reuses fresh data and bypasses it on pu
   assert.equal(state.requests.length, 2)
 })
 
+test('reading a conversation refreshes inbox rows without evicting home or restarting its outstanding GET', async () => {
+  const { state, product, request } = fixture({ web: false, session: fictionalSession() })
+  let resolveHome
+  let homeReads = 0,
+    listReads = 0
+  state.respond = (req) => {
+    if (req.url.endsWith('/public/home')) {
+      homeReads++
+      if (homeReads > 1) return { statusCode: 200, data: { id: 'home' } }
+      return new Promise((resolve) => {
+        resolveHome = resolve
+      })
+    }
+    if (req.url.endsWith('/messages/conversations'))
+      return { statusCode: 200, data: { revision: ++listReads } }
+    return { statusCode: 200, data: {} }
+  }
+  const home = product.getHome()
+  await product.getConversations()
+  await request('/messages/conversations/one/read', { method: 'PUT' })
+  resolveHome({ statusCode: 200, data: { id: 'home' } })
+  assert.deepEqual(await home, { id: 'home' })
+  assert.deepEqual(await product.getConversations(), { revision: 2 })
+  await request('/me/message-center/read-all', { method: 'PUT' })
+  assert.deepEqual(await product.getHome(), { id: 'home' })
+  assert.deepEqual(await product.getConversations(true), { revision: 3 })
+  assert.deepEqual(await product.getConversations(true), { revision: 4 })
+  assert.equal(homeReads, 1)
+})
+
 test('WeChat mutation prevents an older response from overwriting or satisfying the next read', async () => {
   const { state, product } = fixture({ web: false, session: fictionalSession() })
   let releaseOld,
