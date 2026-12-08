@@ -9,7 +9,11 @@ export function refreshNativeCurrentUser(): Promise<void> {
   if (pending?.token === initial.accessToken) return pending.task
   const task = productRepository.getMe().then((fresh) => {
     const current = readSession()
-    if (current?.accessToken === initial.accessToken && fresh.id === current.user.id)
+    if (
+      current?.accessToken === initial.accessToken &&
+      fresh.id === current.user.id &&
+      current.user !== fresh
+    )
       saveSession({ ...current, user: fresh })
   })
   pending = { token: initial.accessToken, task }

@@ -1,6 +1,6 @@
 import { Button, Swiper, SwiperItem, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { NativeRefreshScroll } from '../../features/product/native-refresh.weapp'
 import { PublicShell } from '../../components/public-shell'
 import { DataState } from '../../components/public-ui'
@@ -116,7 +116,24 @@ function NativeDataContent({
   data: CompetitionDataResponse
   onTournament: (id: string) => void
 }) {
-  const [tab, setTab] = useState(() => (takeNativeDataEntry() === -1 ? tabs.length - 1 : 0))
+  const [{ tab, visited }, setTabs] = useState(() => {
+    const tab = takeNativeDataEntry() === -1 ? tabs.length - 1 : 0
+    return { tab, visited: [tab] }
+  })
+  const setTab = useCallback(
+    (tab: number) =>
+      setTabs((previous) =>
+        previous.tab === tab
+          ? previous
+          : {
+              tab,
+              visited: previous.visited.includes(tab)
+                ? previous.visited
+                : [...previous.visited, tab],
+            },
+      ),
+    [],
+  )
   const visible = useNativePanelVisible()
   useEffect(() => {
     const show = () => setTab(0)
@@ -180,13 +197,15 @@ function NativeDataContent({
             scrollY
             showScrollbar={false}
           >
-            {showKnockout && <NativeKnockout data={data} />}
-            <View className={showKnockout ? 'native-data-after-cup' : ''}>
-              {showKnockout && data.groups.length > 0 && (
-                <Text className="native-section-title">小组赛积分</Text>
-              )}
-              {(!showKnockout || data.groups.length > 0) && <Groups data={data} />}
-            </View>
+            {visited.includes(0) && showKnockout && <NativeKnockout data={data} />}
+            {visited.includes(0) && (
+              <View className={showKnockout ? 'native-data-after-cup' : ''}>
+                {showKnockout && data.groups.length > 0 && (
+                  <Text className="native-section-title">小组赛积分</Text>
+                )}
+                {(!showKnockout || data.groups.length > 0) && <Groups data={data} />}
+              </View>
+            )}
           </NativeRefreshScroll>
         </SwiperItem>
         <SwiperItem>
@@ -196,11 +215,13 @@ function NativeDataContent({
             scrollY
             showScrollbar={false}
           >
-            <LeaderTable
-              rows={data.leaders.scorers}
-              mode="goals"
-              tournamentId={data.tournament.id}
-            />
+            {visited.includes(1) && (
+              <LeaderTable
+                rows={data.leaders.scorers}
+                mode="goals"
+                tournamentId={data.tournament.id}
+              />
+            )}
           </NativeRefreshScroll>
         </SwiperItem>
         <SwiperItem>
@@ -210,7 +231,7 @@ function NativeDataContent({
             scrollY
             showScrollbar={false}
           >
-            <TeamRankingTable data={data} />
+            {visited.includes(2) && <TeamRankingTable data={data} />}
           </NativeRefreshScroll>
         </SwiperItem>
       </Swiper>

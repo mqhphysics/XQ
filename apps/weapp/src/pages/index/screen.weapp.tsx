@@ -20,6 +20,7 @@ import {
   peekNativeProduct,
 } from '../../features/product/product.repository'
 import { readSession } from '../../features/product/session'
+import { viewerDataTournament } from '../../features/product/competition-scope.weapp'
 import { openPost } from '../../features/product/post-navigation'
 import { openTeam } from '../../features/product/team-navigation'
 import { openPlayer } from '../../features/product/player-navigation'
@@ -108,8 +109,33 @@ export default function NativeHomeScreen() {
     [feedBusy, setFeedBusy] = useState(false),
     [feedError, setFeedError] = useState('')
   const feedTicket = useRef(0),
-    feedLock = useRef(false)
+    feedLock = useRef(false),
+    feedStarted = useRef(false)
   const routeTournamentId = useNativeTournamentId()
+  useEffect(() => {
+    if (!visible || !appShown || history.cursor >= 0) return
+    let active = true
+    // Warm the selected competition without mounting the schedule, team or data screens.
+    const selection = routeTournamentId
+      ? Promise.resolve(routeTournamentId)
+      : viewerDataTournament()
+    void selection
+      .then((id) => {
+        if (active && id) return productRepository.getCompetitionData(id)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [
+    visible,
+    appShown,
+    history.cursor,
+    routeTournamentId,
+    feedUser?.id,
+    feedUser?.organizationId,
+    feedUser?.linkedPlayer?.id,
+  ])
   const refreshFeed = useCallback(
     async (more = false) => {
       if (!nativeRecommendationConfig.enabled || feedLock.current) return
@@ -150,8 +176,10 @@ export default function NativeHomeScreen() {
   )
   useEffect(() => {
     feedLock.current = false
+    feedStarted.current = false
     setFeed(null)
-    void refreshFeed()
+    setFeedBusy(false)
+    setFeedError('')
     return () => {
       feedTicket.current++
     }
@@ -163,6 +191,26 @@ export default function NativeHomeScreen() {
         ) || null,
     ),
     [error, setError] = useState('')
+  useEffect(() => {
+    if (
+      !home ||
+      (routeTournamentId && home.tournament.id !== routeTournamentId) ||
+      !visible ||
+      !appShown ||
+      feedStarted.current
+    )
+      return
+    feedStarted.current = true
+    void refreshFeed()
+  }, [
+    home,
+    visible,
+    appShown,
+    routeTournamentId,
+    feedUser?.id,
+    feedUser?.organizationId,
+    refreshFeed,
+  ])
   const [query, setQuery] = useState(initialQuery),
     [searchMode, setSearchMode] = useState(() => getCurrentInstance().router?.params.search === '1')
   const [category, setCategory] = useState<SearchCategory>('ALL'),

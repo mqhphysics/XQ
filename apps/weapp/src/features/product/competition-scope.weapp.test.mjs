@@ -37,7 +37,7 @@ const catalog = {
     },
   ],
 }
-function subject(linkedPlayer, isWomen) {
+function subject(linkedPlayer, isWomen, cached = new Map()) {
   const module = { exports: {} }
   const code = ts.transpileModule(
     readFileSync(new URL('./competition-scope.weapp.ts', import.meta.url), 'utf8'),
@@ -53,6 +53,7 @@ function subject(linkedPlayer, isWomen) {
         : name === './session'
           ? { readSession: () => ({ user: { linkedPlayer } }) }
           : {
+              peekNativeProduct: (path) => cached.get(path),
               productRepository: {
                 getPlayer: async () =>
                   isWomen
@@ -74,4 +75,21 @@ test('data defaults use confirmed women player participation; ordinary users and
   assert.equal(await subject(null, false).viewerDataTournament(), 'men')
   assert.equal(await subject({ id: 'male-player' }, false).viewerDataTournament(), 'men')
   assert.equal(await subject({ id: 'women-player' }, true).viewerDataTournament(), 'women')
+})
+
+test('instant preview requires the correct cached roster for the signed-in player', () => {
+  const cached = new Map([['/public/competition-catalog', catalog]])
+  assert.equal(subject(null, false, cached).peekViewerDataTournament(), 'men')
+  const viewer = subject({ id: 'p' }, true, cached)
+  assert.equal(viewer.peekViewerDataTournament(), undefined)
+  cached.set('/public/players/p?tournamentId=women', {
+    rosterSource: 'OFFICIAL_SNAPSHOT',
+    tournamentName: '女足',
+  })
+  assert.equal(viewer.peekViewerDataTournament(), 'women')
+  cached.set('/public/players/p?tournamentId=women', {
+    rosterSource: 'TEAM_MEMBERSHIP',
+    tournamentName: null,
+  })
+  assert.equal(viewer.peekViewerDataTournament(), 'men')
 })

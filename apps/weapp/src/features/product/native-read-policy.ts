@@ -11,7 +11,7 @@ export function nativeReadKey(
 }
 export function nativePersistedPath(path: string) {
   return (
-    /^\/public\/(?:home|schedule|posts|players|people|teams|matches|tournaments)(?:[/?]|$)/.test(
+    /^\/public\/(?:competition-catalog|home|schedule|posts|players|people|teams|matches|tournaments)(?:[/?]|$)/.test(
       path,
     ) || /^\/me\/(?:team-preferences|player-follows)(?:[/?]|$)/.test(path)
   )

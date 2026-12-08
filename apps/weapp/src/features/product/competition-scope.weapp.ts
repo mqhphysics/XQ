@@ -1,5 +1,6 @@
 import { campusRepository, type Catalog } from '../campus/campus.repository.h5'
-import { productRepository } from './product.repository'
+import { peekNativeProduct, productRepository } from './product.repository'
+import type { PlayerDetailResponse } from './product.types'
 import { readSession } from './session'
 export function realTournaments(catalog: Catalog) {
   const seasons = new Set(
@@ -7,9 +8,8 @@ export function realTournaments(catalog: Catalog) {
   )
   return catalog.tournaments.filter((t) => seasons.has(t.seasonId) && t.status !== 'DRAFT')
 }
-export async function viewerDataTournament() {
-  const catalog = await campusRepository.catalog(),
-    available = realTournaments(catalog)
+function viewerCandidates(catalog: Catalog) {
+  const available = realTournaments(catalog)
   const current = available.find((t) => t.id === catalog.defaultTournamentId)
   const cupName = catalog.competitions.find(
     (item) => item.id === current?.competitionDefinitionId,
@@ -34,12 +34,38 @@ export async function viewerDataTournament() {
       catalog.competitions.find((c) => c.id === t.competitionDefinitionId)?.gender || '',
     ),
   )
+  return { women, fallback: current?.id || men?.id || available[0]?.id || '' }
+}
+
+function onOfficialRoster(player: PlayerDetailResponse, tournamentName: string) {
+  return player.rosterSource === 'OFFICIAL_SNAPSHOT' && player.tournamentName === tournamentName
+}
+
+export function peekViewerDataTournament(): string | undefined {
+  const catalog = peekNativeProduct<Catalog>('/public/competition-catalog')
+  if (!catalog) return
+  const { women, fallback } = viewerCandidates(catalog)
   const playerId = readSession()?.user.linkedPlayer?.id
-  if (playerId)
+  if (playerId) {
+    for (const tournament of women) {
+      const player = peekNativeProduct<PlayerDetailResponse>(
+        `/public/players/${encodeURIComponent(playerId)}?tournamentId=${encodeURIComponent(tournament.id)}`,
+      )
+      if (!player) return
+      if (onOfficialRoster(player, tournament.name)) return tournament.id
+    }
+  }
+  return fallback
+}
+
+export async function viewerDataTournament() {
+  const { women, fallback } = viewerCandidates(await campusRepository.catalog())
+  const playerId = readSession()?.user.linkedPlayer?.id
+  if (playerId) {
     for (const tournament of women) {
       const player = await productRepository.getPlayer(playerId, tournament.id)
-      if (player.rosterSource === 'OFFICIAL_SNAPSHOT' && player.tournamentName === tournament.name)
-        return tournament.id
+      if (onOfficialRoster(player, tournament.name)) return tournament.id
     }
-  return current?.id || men?.id || available[0]?.id || ''
+  }
+  return fallback
 }

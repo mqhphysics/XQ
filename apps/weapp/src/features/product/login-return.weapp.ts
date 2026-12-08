@@ -2,6 +2,8 @@ import Taro from '@tarojs/taro'
 import { readNativeHistory } from '../native-navigation/index.weapp'
 import { safeLoginReturn } from './login-return.logic'
 import { nativeTabPaths } from '../native-navigation/history.logic.weapp'
+import { campusRepository } from '../campus/campus.repository.h5'
+import { productRepository } from './product.repository'
 const key = 'xiaoqiu.login-return.v1'
 let opening = false
 export async function requestNativeLogin(message = '登录后可以继续这项操作') {
@@ -41,5 +43,10 @@ export async function resumeNativeLogin() {
     Date.now() - saved.at < 600000
       ? safeLoginReturn(saved.url || '')
       : '/pages/index/index'
+  if (url === '/pages/index/index') {
+    // Start public reads during navigation; the home and data screens share in-flight requests.
+    void productRepository.getHome().catch(() => {})
+    void campusRepository.catalog().catch(() => {})
+  }
   await Taro.reLaunch({ url })
 }

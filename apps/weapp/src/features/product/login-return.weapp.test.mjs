@@ -56,3 +56,48 @@ test('a private subpackage page never restores the previous account conversation
     '/pages/index/index',
   )
 })
+
+test('home starts both reads without delaying navigation; deep links skip these reads', async () => {
+  const calls = []
+  let saved
+  const module = { exports: {} }
+  vm.runInNewContext(source, {
+    module,
+    exports: module.exports,
+    require(name) {
+      if (name === '@tarojs/taro')
+        return {
+          default: {
+            getStorageSync: () => saved,
+            removeStorageSync: () => {},
+            reLaunch: async ({ url }) => calls.push(url),
+          },
+        }
+      if (name === './product.repository')
+        return {
+          productRepository: {
+            getHome: () => {
+              calls.push('home')
+              return new Promise(() => {})
+            },
+          },
+        }
+      if (name.includes('campus.repository'))
+        return {
+          campusRepository: {
+            catalog: () => {
+              calls.push('catalog')
+              return Promise.reject(new Error('offline'))
+            },
+          },
+        }
+      return { safeLoginReturn }
+    },
+  })
+  await module.exports.resumeNativeLogin()
+  assert.deepEqual(calls, ['home', 'catalog', '/pages/index/index'])
+  calls.length = 0
+  saved = { url: '/pages/post-detail/index?postId=foreground', at: Date.now() }
+  await module.exports.resumeNativeLogin()
+  assert.deepEqual(calls, [saved.url])
+})

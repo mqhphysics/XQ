@@ -1,7 +1,10 @@
 import { nativeWideWindow } from '../../features/native-navigation/viewport.logic.weapp'
 import { PageMeta, ScrollView, View } from '@tarojs/components'
 import Taro, { getCurrentInstance } from '@tarojs/taro'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { readSession } from '../../features/product/session'
+import { resumeNativeLogin } from '../../features/product/login-return.weapp'
+import { NativeLoadingState } from '../../components/public-ui/loading.weapp'
 import {
   NativeAuthKeyboardContext,
   useAuthKeyboard,
@@ -16,6 +19,16 @@ import { NativeEmailLogin } from './email-login.weapp'
 import { useNativeViewport } from '../../features/native-navigation/viewport.weapp'
 
 export default function NativeLoginPage() {
+  const [returning, setReturning] = useState(() =>
+    getCurrentInstance().router?.params.preview !== '1' && !!readSession(),
+  )
+  useEffect(() => {
+    if (returning) void resumeNativeLogin().catch(() => setReturning(false))
+  }, [returning])
+  return returning ? <NativeLoadingState title="正在进入晓球" /> : <NativeLoginForm />
+}
+
+function NativeLoginForm() {
   const [screen, setScreen] = useState<'login' | 'register'>('login')
   const [recovery, setRecovery] = useState(false)
   const [recoveryHelp, setRecoveryHelp] = useState<string | null>(null)
@@ -27,7 +40,6 @@ export default function NativeLoginPage() {
     windowInfo.screenHeight,
     keyboardHeight,
   )
-  const preview = getCurrentInstance().router?.params.preview === '1'
   const safeBottom = keyboardHeight
     ? 8
     : Math.max(
@@ -67,7 +79,6 @@ export default function NativeLoginPage() {
               void Taro.hideKeyboard()
               setRecovery(true)
             }}
-            redirectAuthenticated={!preview}
             registrationForm={<NativeRegistrationForm />}
             emailLoginForm={<NativeEmailLogin />}
           />

@@ -5,7 +5,7 @@ import Taro from '@tarojs/taro'
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { productRepository } from '../../features/product/product.repository'
-import { enterGuestMode, readSession } from '../../features/product/session'
+import { enterGuestMode } from '../../features/product/session'
 import type { RegisterInput } from '../../features/product/product.types'
 import type { GuestEntryPolicy } from '../../../../../packages/contracts/src/product-config'
 
@@ -31,7 +31,6 @@ export default function LoginPage({
   visual,
   onScreenChange,
   onRequestRecovery,
-  redirectAuthenticated = true,
   registrationForm,
   emailLoginForm,
 }: {
@@ -41,7 +40,6 @@ export default function LoginPage({
   visual?: ReactNode
   onScreenChange?: (screen: ScreenMode) => void
   onRequestRecovery?: () => void
-  redirectAuthenticated?: boolean
   registrationForm?: ReactNode
   emailLoginForm?: ReactNode
 }) {
@@ -58,12 +56,6 @@ export default function LoginPage({
   const [recoveryName, setRecoveryName] = useState('')
   const [recoveryStudentId, setRecoveryStudentId] = useState('')
   const [recoveryPassword, setRecoveryPassword] = useState('')
-
-  useEffect(() => {
-    if (redirectAuthenticated && readSession()) {
-      void resumeNativeLogin()
-    }
-  }, [redirectAuthenticated])
 
   useEffect(() => onScreenChange?.(screenMode), [onScreenChange, screenMode])
 

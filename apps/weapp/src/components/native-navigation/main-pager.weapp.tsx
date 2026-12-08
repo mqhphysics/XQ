@@ -96,11 +96,6 @@ const visiblePanel = { embedded: true, active: true },
    indicator and settle timers use the same duration. */
 const pagerMs = 400
 
-function neighbours(index: number) {
-  return [index - 1, index, index + 1].filter(
-    (value) => value >= 0 && value < nativeSections.length,
-  )
-}
 export function NativeMainPager() {
   const params = getCurrentInstance().router?.params || {},
     initial = Math.max(0, nativeSections.indexOf(params.section as NativeSection))
@@ -195,20 +190,6 @@ export function NativeMainPager() {
       active = false
     }
   }, [info.windowWidth, info.windowHeight])
-  useEffect(() => {
-    /* Preload neighbours only after the swipe has settled, so their first (heavy) render never
-       lands in the middle of the page animation. */
-    if (settled !== current) return
-    const timer = setTimeout(() => {
-      if (touch.current) return
-      setLoaded((previous) =>
-        neighbours(current).every((page) => previous.has(page))
-          ? previous
-          : new Set([...previous, ...neighbours(current)]),
-      )
-    }, 800)
-    return () => clearTimeout(timer)
-  }, [current, settled])
   useEffect(() => {
     const published = () => {
       setHomeScrollTarget('')

@@ -2,12 +2,19 @@ import { Button, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNativeRefreshTask } from '../../features/product/native-refresh.weapp'
-import { loadCompetition, peekCompetition, subscribeProductUpdates } from '../../features/product/product.repository'
-import type { CompetitionDataResponse } from '../../features/product/product.types'
+import {
+  loadCompetition,
+  peekCompetition,
+  peekNativeProduct,
+  ProductApiError,
+  subscribeProductUpdates,
+} from '../../features/product/product.repository'
+import type { CompetitionDataResponse, HomeResponse } from '../../features/product/product.types'
 import { NativeDialog } from './index.weapp'
 import { campusRepository } from '../../features/campus/campus.repository.h5'
 import {
   realTournaments,
+  peekViewerDataTournament,
   viewerDataTournament,
 } from '../../features/product/competition-scope.weapp'
 import { useNativeCurrentUser } from '../../features/product/current-user.weapp'
@@ -21,68 +28,96 @@ type CompetitionState =
   | { phase: 'loading' }
   | { phase: 'failed'; message: string }
   | { phase: 'ready'; data: CompetitionDataResponse }
+
+function connectionUnavailable(error: unknown) {
+  return error instanceof ProductApiError && (error.statusCode === 0 || error.statusCode >= 500)
+}
 export function useNativeCompetition({ viewerDefault = false }: { viewerDefault?: boolean } = {}) {
   const routeId = useNativeTournamentId()
-  const user = useNativeCurrentUser(),
-    initialized = useRef(''),
-    owner = `${user?.organizationId || 'public'}:${user?.id || 'visitor'}:${user?.linkedPlayer?.id || ''}`
-  const requested = useRef(routeId)
+  const user = useNativeCurrentUser()
+  const owner = `${user?.organizationId || 'public'}:${user?.id || 'visitor'}:${user?.linkedPlayer?.id || ''}`
+  const requested = useRef<string | undefined>(routeId)
   const sequence = useRef(0)
   const [state, setState] = useState<CompetitionState>(() => {
-    if (viewerDefault) return { phase: 'loading' }
-    const cached = peekCompetition(routeId)
+    const id = routeId || (viewerDefault ? peekViewerDataTournament() : undefined)
+    const cached = viewerDefault && !id ? undefined : peekCompetition(id)
     return cached ? { phase: 'ready', data: cached } : { phase: 'loading' }
   })
-  const load = useCallback(async (id?: string) => {
+  const load = useCallback(async () => {
     const ticket = ++sequence.current
-    const target = id ?? requested.current
-    requested.current = target
-    if (!peekCompetition(target)) setState({ phase: 'loading' })
+    const hint = routeId || (viewerDefault ? peekViewerDataTournament() : undefined)
+    const cached = viewerDefault && !hint ? undefined : peekCompetition(hint)
+    requested.current = hint
+    setState((previous) =>
+      cached && previous.phase === 'ready' && previous.data === cached
+        ? previous
+        : cached
+          ? { phase: 'ready', data: cached }
+          : { phase: 'loading' },
+    )
     try {
-      const data = await loadCompetition(target)
+      const id =
+        !routeId && viewerDefault
+          ? await viewerDataTournament().catch((error: unknown) => {
+              if (!hint && connectionUnavailable(error)) {
+                const home = peekNativeProduct<HomeResponse>('/public/home')
+                if (home && !user?.linkedPlayer?.id) return home.tournament.id
+                throw error
+              }
+              return hint
+            })
+          : routeId
+      if (ticket !== sequence.current) return
+      requested.current = id
+      const data = await loadCompetition(id)
       if (ticket === sequence.current) {
         requested.current = data.tournament.id
         setState({ phase: 'ready', data })
       }
     } catch (error) {
-      if (ticket === sequence.current)
-        setState({
-          phase: 'failed',
-          message: error instanceof Error ? error.message : '赛事读取失败',
-        })
-    }
-  }, [])
-  useNativeRefreshTask(() => load(), true)
-  useEffect(() => subscribeProductUpdates(
-    (path) => !!requested.current && path === `/public/tournaments/${encodeURIComponent(requested.current)}/competition-data`,
-    () => {
-      const fresh = peekCompetition(requested.current)
-      if (fresh && fresh.tournament.id === requested.current)
-        setState({ phase: 'ready', data: fresh })
-    },
-  ), [])
-  useEffect(() => {
-    if (viewerDefault && !routeId && initialized.current !== owner) {
-      setState({ phase: 'loading' })
-      let active = true
-      initialized.current = owner
-      void viewerDataTournament()
-        .then((id) => {
-          if (active) void load(id || routeId)
-        })
-        .catch(() => {
-          if (active) void load(routeId)
-        })
-      return () => {
-        active = false
-        sequence.current++
+      if (ticket !== sequence.current) return
+      if (cached && cached.tournament.id === requested.current && connectionUnavailable(error)) {
+        setState({ phase: 'ready', data: cached })
+        void Taro.showToast({ title: '暂时无法更新，已显示上次数据', icon: 'none' })
+        return
       }
+      setState({
+        phase: 'failed',
+        message: error instanceof Error ? error.message : '赛事读取失败',
+      })
     }
-    void load(routeId)
+  }, [routeId, viewerDefault, user?.linkedPlayer?.id])
+  useNativeRefreshTask(load, true)
+  useEffect(
+    () =>
+      subscribeProductUpdates(
+        (path) =>
+          !!requested.current &&
+          path === `/public/tournaments/${encodeURIComponent(requested.current)}/competition-data`,
+        () => {
+          const fresh = peekCompetition(requested.current)
+          if (fresh && fresh.tournament.id === requested.current)
+            setState({ phase: 'ready', data: fresh })
+        },
+      ),
+    [],
+  )
+  useEffect(() => {
+    void load()
+    const unsubscribe =
+      viewerDefault && !routeId
+        ? subscribeProductUpdates(
+            (path) => path === '/public/competition-catalog',
+            () => {
+              if (requested.current && peekViewerDataTournament() !== requested.current) void load()
+            },
+          )
+        : undefined
     return () => {
       sequence.current++
+      unsubscribe?.()
     }
-  }, [routeId, load, viewerDefault, owner])
+  }, [load, routeId, viewerDefault, owner])
   return {
     state,
     load,

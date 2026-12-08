@@ -7,6 +7,8 @@ const GUEST_KEY = 'xiaoqiu.guest.v1'
 const LEGACY_SESSION_KEY = 'xiaoqiu.demo.session.v1'
 const sessionWriteListeners = new Set<() => void>()
 let legacyStorageChecked = false
+// The WeChat runtime owns its storage writes. Browser tabs still read shared storage directly.
+let nativeSession: AuthSession | null | undefined
 
 export function subscribeToSessionWrites(listener: () => void): () => void {
   sessionWriteListeners.add(listener)
@@ -21,7 +23,11 @@ export function readSession(): AuthSession | null {
       Taro.removeStorageSync(LEGACY_SESSION_KEY)
       legacyStorageChecked = true
     }
-    const value = Taro.getStorageSync<AuthSession | undefined>(SESSION_KEY)
+    const native = Taro.getEnv() === Taro.ENV_TYPE.WEAPP
+    const value =
+      native && nativeSession !== undefined
+        ? nativeSession
+        : Taro.getStorageSync<AuthSession | undefined>(SESSION_KEY)
     const expiresAt = value ? Date.parse(value.expiresAt) : NaN
     if (
       !Number.isFinite(expiresAt) ||
@@ -30,8 +36,10 @@ export function readSession(): AuthSession | null {
       expiresAt <= Date.now()
     ) {
       if (value) Taro.removeStorageSync(SESSION_KEY)
+      if (native) nativeSession = null
       return null
     }
+    if (native) nativeSession = value
     return value
   } catch {
     return null
@@ -40,11 +48,13 @@ export function readSession(): AuthSession | null {
 export function saveSession(session: AuthSession): void {
   Taro.removeStorageSync(GUEST_KEY)
   Taro.setStorageSync(SESSION_KEY, session)
+  if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) nativeSession = session
   for (const listener of sessionWriteListeners) listener()
 }
 
 export function clearSession(): void {
   Taro.removeStorageSync(SESSION_KEY)
+  if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) nativeSession = null
   for (const listener of sessionWriteListeners) listener()
 }
 
