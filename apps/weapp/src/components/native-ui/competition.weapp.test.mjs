@@ -11,7 +11,7 @@ const source = ts.transpileModule(
   },
 ).outputText
 
-async function read({ cached, home, playerId, failure }) {
+async function read({ cached, home, playerId, failure, selectionFailure = 530 }) {
   let state
   const ids = []
   const module = { exports: {} }
@@ -51,7 +51,7 @@ async function read({ cached, home, playerId, failure }) {
       if (name.includes('competition-scope'))
         return {
           peekViewerDataTournament: () => (cached ? 'cup' : undefined),
-          viewerDataTournament: () => Promise.reject(new ProductApiError(530)),
+          viewerDataTournament: () => Promise.reject(new ProductApiError(selectionFailure)),
         }
       if (name.includes('product.repository'))
         return {
@@ -79,4 +79,10 @@ test('an upstream outage only falls back to a known cup and never guesses a link
 test('a failed refresh retains the selected cached table on 530 but hides it on permission denial', async () => {
   assert.equal((await read({ cached: true, failure: 530 })).phase, 'ready')
   assert.equal((await read({ cached: true, failure: 403 })).phase, 'failed')
+})
+
+test('a rejected viewer lookup cannot reopen the previous account’s cached competition', async () => {
+  for (const selectionFailure of [401, 403, 409]) {
+    assert.deepEqual(await read({ cached: true, selectionFailure }), { phase: 'failed', ids: [] })
+  }
 })

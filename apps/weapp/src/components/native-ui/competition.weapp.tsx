@@ -59,6 +59,8 @@ export function useNativeCompetition({ viewerDefault = false }: { viewerDefault?
       const id =
         !routeId && viewerDefault
           ? await viewerDataTournament().catch((error: unknown) => {
+              if (error instanceof ProductApiError && [401, 403, 409].includes(error.statusCode))
+                throw error
               if (!hint && connectionUnavailable(error)) {
                 const home = peekNativeProduct<HomeResponse>('/public/home')
                 if (home && !user?.linkedPlayer?.id) return home.tournament.id
@@ -81,6 +83,7 @@ export function useNativeCompetition({ viewerDefault = false }: { viewerDefault?
         void Taro.showToast({ title: '暂时无法更新，已显示上次数据', icon: 'none' })
         return
       }
+      requested.current = undefined
       setState({
         phase: 'failed',
         message: error instanceof Error ? error.message : '赛事读取失败',

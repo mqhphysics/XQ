@@ -6,6 +6,14 @@ export interface ChangelogEntry {
 
 export const APP_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.9.19',
+    date: '2026-12-09',
+    highlights: [
+      '加快首页和积分榜加载，再次打开时优先显示已保存的赛事数据',
+      '修复现场统计被旧数据覆盖的问题，优化录入任务、消息刷新与队徽重试',
+    ],
+  },
+  {
     version: '0.9.18',
     date: '2026-11-30',
     highlights: [
