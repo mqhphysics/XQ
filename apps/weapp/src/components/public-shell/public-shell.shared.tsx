@@ -607,7 +607,11 @@ export function PublicShell({
                       设置
                     </Button>
                     <View className="public-account-menu__version">
-                      <Text>晓球 V1.0.0</Text>
+                      <Text>
+                        {process.env.TARO_APP_VERSION?.trim()
+                          ? `晓球 v${process.env.TARO_APP_VERSION.trim()}`
+                          : '晓球 V1.0.0'}
+                      </Text>
                     </View>
                     {session && (
                       <Button

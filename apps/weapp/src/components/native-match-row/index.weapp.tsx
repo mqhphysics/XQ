@@ -2,7 +2,7 @@ import { Button, Image, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { useState } from 'react'
 import type { TeamSummary } from '../../features/product/product.types'
-import { resolveMediaUrl } from '../../features/product/product.repository'
+import { resolveMediaUrl, sizedMediaUrl } from '../../features/product/product.repository'
 import { demoCrestUrl } from '../../features/product/demo-media'
 import { openMatch } from '../../features/product/match-navigation'
 import { formatDate, formatTime } from '../../features/product/product.format'
@@ -16,15 +16,16 @@ import { nativeFocusLabel } from '../../pages/index/home-display.logic.weapp'
 import { TbdCrest } from '../tbd-team'
 
 function Crest({ team }: { team: TeamSummary | null }) {
-  const [failed, setFailed] = useState(false)
-  const src = resolveMediaUrl(team?.crestUrl ?? (team ? demoCrestUrl(team.teamCode) : null))
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const rawSrc = resolveMediaUrl(team?.crestUrl ?? (team ? demoCrestUrl(team.teamCode) : null))
+  const src = sizedMediaUrl(rawSrc, 96) ?? rawSrc
   if (!team) return <TbdCrest className="native-match__crest" size="small" />
-  return src && !failed ? (
+  return src && src !== failedSrc ? (
     <Image
       className="native-match__crest"
       mode="aspectFit"
       src={src}
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
     />
   ) : (
     <TbdCrest className="native-match__crest" size="small" />

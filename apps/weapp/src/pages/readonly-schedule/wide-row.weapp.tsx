@@ -2,7 +2,7 @@ import { Button, Image, Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { knockoutRoundLabel } from '@xiaoqiu/contracts'
 import { useState } from 'react'
-import { resolveMediaUrl } from '../../features/product/product.repository'
+import { resolveMediaUrl, sizedMediaUrl } from '../../features/product/product.repository'
 import { demoCrestUrl } from '../../features/product/demo-media'
 import { openMatch } from '../../features/product/match-navigation'
 import { formatTime } from '../../features/product/product.format'
@@ -20,15 +20,16 @@ import { TbdCrest, TBD_LABEL } from '../../components/tbd-team'
  * Phones keep NativeMatchRow cards.
  */
 function RowCrest({ team }: { team: TeamSummary | null }) {
-  const [failed, setFailed] = useState(false)
-  const src = resolveMediaUrl(team?.crestUrl ?? (team ? demoCrestUrl(team.teamCode) : null))
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const rawSrc = resolveMediaUrl(team?.crestUrl ?? (team ? demoCrestUrl(team.teamCode) : null))
+  const src = sizedMediaUrl(rawSrc, 96) ?? rawSrc
   if (!team) return <TbdCrest className="native-schedule-row__crest" size="small" />
-  return src && !failed ? (
+  return src && src !== failedSrc ? (
     <Image
       className="native-schedule-row__crest"
       mode="aspectFit"
       src={src}
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
     />
   ) : (
     <TbdCrest className="native-schedule-row__crest" size="small" />

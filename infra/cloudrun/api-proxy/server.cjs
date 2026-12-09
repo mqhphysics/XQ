@@ -5,6 +5,7 @@ const https = require('node:https')
 const net = require('node:net')
 const path = require('node:path')
 const { Transform } = require('node:stream')
+const zlib = require('node:zlib')
 
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
 const REQUEST_HEADERS = new Set([
@@ -187,7 +188,7 @@ function createProxyServer({ environment = process.env, request = https.request,
       return
     }
     const headers = selectHeaders(incoming.headers, REQUEST_HEADERS)
-    headers['accept-encoding'] = 'identity'
+    headers['accept-encoding'] = incoming.headers['range'] ? 'identity' : 'gzip'
     if (originSecret) headers['x-xiaoqiu-proxy-key'] = originSecret
     if (publicHost) headers['x-forwarded-host'] = publicHost
     const clientIp = extractClientIp(incoming.headers)
@@ -197,16 +198,19 @@ function createProxyServer({ environment = process.env, request = https.request,
     else if (!['GET', 'HEAD'].includes(incoming.method)) headers['transfer-encoding'] = 'chunked'
     const body = limiter(MAX_REQUEST_BYTES)
     let active
+    let gunzip
     let responseBody
     const timer = setTimeout(() => {
       fail(504, '连接晓球后端超时，请重试')
       active?.destroy()
+      gunzip?.destroy()
       responseBody?.destroy()
     }, timeout)
     outgoing.on('close', () => {
       clearTimeout(timer)
       active?.destroy()
       body.destroy()
+      gunzip?.destroy()
       responseBody?.destroy()
     })
     incoming.on('aborted', () => active?.destroy())
@@ -230,16 +234,39 @@ function createProxyServer({ environment = process.env, request = https.request,
         if (publicOrigin) replyHeaders['x-xiaoqiu-media-origin'] = publicOrigin
         replyHeaders['x-content-type-options'] = 'nosniff'
         outgoing.writeHead(status, replyHeaders)
+        const isBodyless =
+          incoming.method === 'HEAD' ||
+          status === 204 ||
+          status === 304 ||
+          (status >= 100 && status < 200)
+        if (isBodyless) {
+          response.resume()
+          outgoing.end()
+          return
+        }
+        const isGzip = /\bgzip\b/i.test(String(response.headers['content-encoding'] || ''))
         responseBody = limiter(MAX_RESPONSE_BYTES)
         response.on('error', () => {
           fail(502, '读取晓球后端失败')
+          gunzip?.destroy()
           responseBody.destroy()
         })
         responseBody.on('error', () => {
           fail(502, '后端响应过大')
+          gunzip?.destroy()
           response.destroy()
         })
-        response.pipe(responseBody).pipe(outgoing)
+        if (isGzip) {
+          gunzip = zlib.createGunzip()
+          gunzip.on('error', () => {
+            fail(502, '读取晓球后端失败')
+            response.destroy()
+            responseBody.destroy()
+          })
+          response.pipe(gunzip).pipe(responseBody).pipe(outgoing)
+        } else {
+          response.pipe(responseBody).pipe(outgoing)
+        }
       })
       active.on('error', (error) => {
         console.error('xiaoqiu-api-proxy upstream error:', error?.code || error?.message || 'unknown')

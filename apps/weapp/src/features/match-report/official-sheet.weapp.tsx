@@ -93,7 +93,20 @@ async function buildLocalPortraitPreview(rawPath: string): Promise<string> {
     const comma = dataUrl.indexOf(',')
     if (comma < 0) return rawPath
     const outPath = `${userDataDir}/xq_sheet_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`
-    Taro.getFileSystemManager().writeFileSync(outPath, dataUrl.slice(comma + 1), 'base64')
+    const fs = Taro.getFileSystemManager()
+    fs.writeFileSync(outPath, dataUrl.slice(comma + 1), 'base64')
+    fs.readdir?.({
+      dirPath: userDataDir,
+      success: ({ files }) => {
+        const stale = files
+          .filter((name) => /^xq_sheet_\d+_/.test(name))
+          .sort()
+          .slice(0, -12)
+        for (const name of stale) {
+          fs.unlink?.({ filePath: `${userDataDir}/${name}` })
+        }
+      },
+    })
     return outPath
   } catch {
     return rawPath

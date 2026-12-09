@@ -387,10 +387,9 @@ export default function LoginPage({
             <Text className="guest-entry__hint">当前仅向已登录账号开放，请登录或注册后进入。</Text>
           )}
           <Text className="auth-version">
-            晓球
-            {Taro.getEnv() === Taro.ENV_TYPE.WEAPP && process.env.TARO_APP_VERSION
-              ? ` v${process.env.TARO_APP_VERSION}`
-              : ' V1.0.0'}
+            {process.env.TARO_APP_VERSION?.trim()
+              ? `晓球 v${process.env.TARO_APP_VERSION.trim()}`
+              : '晓球 V1.0.0'}
           </Text>
         </View>
       </View>

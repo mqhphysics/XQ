@@ -7,6 +7,7 @@ const https = require('node:https')
 const os = require('node:os')
 const path = require('node:path')
 const { after, before, describe, it } = require('node:test')
+const zlib = require('node:zlib')
 
 const { createProxyServer, extractClientIp, origin } = require('./server.cjs')
 
@@ -193,6 +194,22 @@ describe('xiaoqiu api-proxy', () => {
         res.end('Forbidden')
         return
       }
+      if (req.url === '/api/gzip-schedule' && /\bgzip\b/i.test(req.headers['accept-encoding'] || '')) {
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'content-encoding': 'gzip',
+        })
+        res.end(zlib.gzipSync(Buffer.from(JSON.stringify({ ok: true, compressed: true, count: 115 }))))
+        return
+      }
+      if (req.url === '/api/not-modified') {
+        res.writeHead(304, {
+          etag: '"v1"',
+          'content-encoding': 'gzip',
+        })
+        res.end()
+        return
+      }
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
         'x-request-id': 'req-123',
@@ -331,6 +348,39 @@ describe('xiaoqiu api-proxy', () => {
 
       const badMethod = await httpRequest(`http://127.0.0.1:${port}/api/health`, 'TRACE')
       assert.equal(badMethod.status, 405)
+    } finally {
+      await closeServer(proxy)
+    }
+  })
+
+  it('requests upstream gzip, gunzips transparently, preserves identity for Range, and handles 304 empty gzip responses', async () => {
+    const proxy = createProxyServer({
+      environment: {
+        XIAOQIU_API_ORIGIN: `https://127.0.0.1:${upstreamPort}`,
+        XIAOQIU_ORIGIN_CA_FILE: caCertPath,
+        XIAOQIU_ORIGIN_SECRET: 'top-secret-origin-key',
+      },
+    })
+    const { port } = await listen(proxy)
+    try {
+      const gzipRes = await httpGet(`http://127.0.0.1:${port}/api/gzip-schedule`)
+      assert.equal(gzipRes.status, 200)
+      assert.equal(gzipRes.headers['content-encoding'], undefined)
+      assert.equal(lastUpstreamHeaders['accept-encoding'], 'gzip')
+      assert.deepEqual(JSON.parse(gzipRes.body), { ok: true, compressed: true, count: 115 })
+
+      const rangeRes = await httpGet(`http://127.0.0.1:${port}/api/media/slice`, {
+        Range: 'bytes=0-63',
+      })
+      assert.equal(rangeRes.status, 200)
+      assert.equal(lastUpstreamHeaders['accept-encoding'], 'identity')
+
+      const notModified = await httpGet(`http://127.0.0.1:${port}/api/not-modified`, {
+        'if-none-match': '"v1"',
+      })
+      assert.equal(notModified.status, 304)
+      assert.equal(notModified.headers.etag, '"v1"')
+      assert.equal(notModified.body, '')
     } finally {
       await closeServer(proxy)
     }

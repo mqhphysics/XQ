@@ -46,7 +46,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </View>
 
         <View className="settings-dialog__footer">
-          <Text>晓球 V1.0.0</Text>
+          <Text>
+            {process.env.TARO_APP_VERSION?.trim()
+              ? `晓球 v${process.env.TARO_APP_VERSION.trim()}`
+              : '晓球 V1.0.0'}
+          </Text>
         </View>
       </View>
     </View>
