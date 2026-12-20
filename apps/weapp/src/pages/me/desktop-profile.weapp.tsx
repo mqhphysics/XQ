@@ -16,6 +16,8 @@ import { AvatarCropper } from '../../components/avatar-cropper'
 import { ReportModal } from '../../components/report-modal/index.weapp'
 import { NativeSettings } from '../../components/native-ui/settings.weapp'
 import { NativeMyIdentities } from './identities.weapp'
+import { refereeApi, type RefereeProfile } from '../../features/referee-profile/repository.weapp'
+import { NativeRefereeModal } from '../../features/referee-profile/panel.weapp'
 import { openMessaging } from '../../components/messaging-drawer'
 import { productRepository, request } from '../../features/product/product.repository'
 import { nativeMediaRefreshEvent } from '../../features/product/native-refresh'
@@ -92,6 +94,7 @@ type Dialog =
   | 'settings'
   | 'email'
   | 'badge'
+  | 'referee'
   | 'logout'
   | null
 export function useDesktopProfile() {
@@ -117,6 +120,20 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
   const [feedback, setFeedback] = useState(false)
   const [logoutBusy, setLogoutBusy] = useState(false)
   const [badge, setBadge] = useState<BadgePreferenceResponse | null>(null)
+  const [myReferee, setMyReferee] = useState<RefereeProfile | null>(null)
+  useEffect(() => {
+    let active = true
+    setMyReferee(null)
+    void refereeApi
+      .read(user.id)
+      .then((value) => {
+        if (active) setMyReferee(value)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [user.id])
   const [cover, setCover] = useState<string | null>(null)
   const coverState = useRetriableMediaSrc(
     user.coverUrl || cover ? personalBackgroundUrl(user.coverUrl || cover) : null,
@@ -303,6 +320,9 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
         />
       )}
       <Shortcut icon="exchange" title="身份管理" onClick={() => setDialog('manageIdentity')} />
+      {myReferee?.isReferee && (
+        <Shortcut icon="shield-check" title="执裁档案" onClick={() => setDialog('referee')} />
+      )}
       <Shortcut icon="settings" title="设置" onClick={() => setDialog('settings')} />
       <Shortcut icon="flag" title="问题反馈" onClick={() => setFeedback(true)} />
       <Shortcut icon="logout" title="退出登录" onClick={() => setDialog('logout')} />
@@ -531,6 +551,16 @@ export function DesktopProfile({ home, user, onUserChange, renderService }: Desk
         </NativeDialog>
       )}
       {dialog === 'settings' && <NativeSettings onClose={() => setDialog(null)} />}
+      {dialog === 'referee' && myReferee?.isReferee && (
+        <NativeRefereeModal
+          initialProfile={myReferee}
+          displayName={user.displayName}
+          tournamentId={home.tournament.id}
+          own
+          onUpdated={setMyReferee}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog === 'logout' && (
         <NativeDialog
           title="退出登录"

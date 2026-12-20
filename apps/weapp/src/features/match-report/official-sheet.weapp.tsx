@@ -341,7 +341,7 @@ export function NativeOfficialSheetSection({
               setItems(next)
               const updated = next.find((item) => item.id === uploadedId)
               if (updated && updated.fileName !== uploadedFileName) {
-                const remoteUrl = resolveMediaUrl(updated.imageUrl)
+                const remoteUrl = resolveMediaUrl(updated.previewUrl) || resolveMediaUrl(updated.imageUrl)
                 if (remoteUrl) {
                   void Taro.getImageInfo({ src: remoteUrl })
                     .then((info) => {
@@ -806,22 +806,28 @@ export function NativeOfficialSheetSection({
     }
   }
 
-  const sheetDisplayUrl = (sheet: OfficialSheetItem) =>
+  const sheetStageUrl = (sheet: OfficialSheetItem) =>
+    localPreviewBySheetId.get(sheet.id) ||
+    resolveMediaUrl(sheet.previewUrl) ||
+    resolveMediaUrl(sheet.imageUrl) ||
+    ''
+
+  const sheetOriginalUrl = (sheet: OfficialSheetItem) =>
     localPreviewBySheetId.get(sheet.id) ||
     resolveMediaUrl(sheet.imageUrl) ||
     resolveMediaUrl(sheet.previewUrl) ||
     ''
 
   const previewOriginal = (sheet: OfficialSheetItem) => {
-    const urls = items.map(sheetDisplayUrl).filter(Boolean)
+    const urls = items.map(sheetOriginalUrl).filter(Boolean)
     if (!urls.length) return
-    const current = sheetDisplayUrl(sheet) || urls[0]!
+    const current = sheetOriginalUrl(sheet) || urls[0]!
     void Taro.previewImage({ urls, current })
   }
 
   const activeIndex = Math.max(0, items.findIndex((i) => i.id === selectedId))
   const activeSheet = items[activeIndex] ?? items[0] ?? null
-  const activeUrl = pendingPreviewUrl || (activeSheet ? sheetDisplayUrl(activeSheet) : '')
+  const activeUrl = pendingPreviewUrl || (activeSheet ? sheetStageUrl(activeSheet) : '')
   const cachedAiSheet = items.find((i) => i.aiStatus === 'PROCESSED' && i.aiResult) ?? null
 
   return (

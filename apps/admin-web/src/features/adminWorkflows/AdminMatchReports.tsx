@@ -24,6 +24,7 @@ import type {
   ReportWorkspace,
   WorkflowProps,
 } from './types'
+import { MatchOfficialsEditor } from './MatchOfficialsEditor'
 import './workflows.css'
 
 interface MatchSummary {
@@ -202,7 +203,7 @@ function ReportDetail({
   const [localError, setLocalError] = useState('')
   const [confirmation, setConfirmation] = useState<ReportAction | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [detailView, setDetailView] = useState<'result' | 'events'>('result')
+  const [detailView, setDetailView] = useState<'result' | 'events' | 'officials'>('result')
   const hasUnsaved = dirty || Boolean(reason.trim())
   useEffect(() => {
     onDirty(hasUnsaved)
@@ -367,6 +368,15 @@ function ReportDetail({
               比赛事件（{fields.events.length}）
             </button>
             <button
+              className={detailView === 'officials' && !historyOpen ? 'active' : ''}
+              onClick={() => {
+                setDetailView('officials')
+                setHistoryOpen(false)
+              }}
+            >
+              裁判员
+            </button>
+            <button
               disabled={!data.permissions.canViewHistory}
               className={historyOpen ? 'active' : ''}
               onClick={() => setHistoryOpen(true)}
@@ -374,7 +384,13 @@ function ReportDetail({
               版本历史
             </button>
           </div>
-          {!data.latest && Boolean(data.blockingReasons?.length) && !historyOpen ? (
+          {detailView === 'officials' && !historyOpen ? (
+            <MatchOfficialsEditor context={context} matchId={matchId} />
+          ) : null}
+          {!data.latest &&
+          Boolean(data.blockingReasons?.length) &&
+          !historyOpen &&
+          detailView !== 'officials' ? (
             <p className="mc-muted mc-setup-note">
               当前先查看现存比赛资料。完成上方赛事配置后，再创建新的战报；未录入的比分不会显示成
               0:0。
@@ -383,7 +399,11 @@ function ReportDetail({
           <fieldset
             className="wf-report-fields"
             disabled={!editable}
-            hidden={historyOpen || (!data.latest && Boolean(data.blockingReasons?.length))}
+            hidden={
+              historyOpen ||
+              detailView === 'officials' ||
+              (!data.latest && Boolean(data.blockingReasons?.length))
+            }
           >
             <legend>比赛结果与事件</legend>
             <div hidden={detailView !== 'result'}>
@@ -631,7 +651,11 @@ function ReportDetail({
           </fieldset>
           <label
             className="mc-field"
-            hidden={historyOpen || (!data.latest && Boolean(data.blockingReasons?.length))}
+            hidden={
+              historyOpen ||
+              detailView === 'officials' ||
+              (!data.latest && Boolean(data.blockingReasons?.length))
+            }
           >
             保存或处理原因
             <textarea
@@ -648,7 +672,7 @@ function ReportDetail({
               {localError}
             </p>
           ) : null}
-          <div className="mc-actions wf-report-actions">
+          <div className="mc-actions wf-report-actions" hidden={detailView === 'officials'}>
             {actions
               .filter((item) => item.allowed)
               .map((item) => (

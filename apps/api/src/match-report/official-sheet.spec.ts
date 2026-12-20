@@ -372,6 +372,11 @@ test('OfficialSheetAiService calls DeepSeek with thinking disabled, supports def
                 penaltyKicks: [
                   { round: 1, side: 'HOME', outcome: 'SCORED', playerId: '00000000-0000-4000-8000-000000000101' },
                 ],
+                officials: [
+                  { role: 'REFEREE', name: '张衍衡' },
+                  { role: 'FOURTH_OFFICIAL', name: '未建档裁判' },
+                ],
+                uncertainItems: ['客队第2粒进球分钟字迹较浅'],
                 notes: '手写数字清晰',
               }),
             },
@@ -402,6 +407,10 @@ test('OfficialSheetAiService calls DeepSeek with thinking disabled, supports def
     assert.equal(done.result?.events[2]?.minute, '30')
     assert.equal(done.result?.events[2]?.addedMinute, '2')
     assert.equal(done.result?.penaltyKicks.length, 1)
+    assert.equal(done.result?.officials?.length, 2)
+    assert.equal(done.result?.officials?.[0]?.role, 'REFEREE')
+    assert.equal(done.result?.officials?.[0]?.rawName, '张衍衡')
+    assert.deepEqual(done.result?.uncertainItems, ['客队第2粒进球分钟字迹较浅'])
 
     const deferred = await ai.deferJob('Bearer x', MATCH_ID, started.jobId)
     assert.equal(deferred.deferred, true)

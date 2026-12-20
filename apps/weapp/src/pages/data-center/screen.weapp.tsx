@@ -16,6 +16,11 @@ import { cupQualifyingPlaces } from '../../components/native-ui/cup-preview.logi
 import { TeamCrest } from '../../components/product-ui'
 import { openPlayer } from '../../features/product/player-navigation'
 import { openTeam } from '../../features/product/team-navigation'
+import {
+  refereeApi,
+  type TournamentRefereeSummary,
+} from '../../features/referee-profile/repository.weapp'
+import { NativeRefereeModal } from '../../features/referee-profile/panel.weapp'
 import type {
   CompetitionDataResponse,
   PlayerStats,
@@ -37,7 +42,7 @@ import {
 } from '../../features/native-navigation/index.weapp'
 import { useNativePanelVisible } from '../../components/native-navigation/panel-context.weapp'
 
-const tabs = ['积分', '射手榜', '球队榜']
+const tabs = ['积分', '射手榜', '球队榜', '裁判榜']
 export default function NativeDataScreen() {
   const { state, load, selectTournament, tournamentId } = useNativeCompetition({
     viewerDefault: true,
@@ -232,6 +237,16 @@ function NativeDataContent({
             showScrollbar={false}
           >
             {visited.includes(2) && <TeamRankingTable data={data} />}
+          </NativeRefreshScroll>
+        </SwiperItem>
+        <SwiperItem>
+          <NativeRefreshScroll
+            id="native-data-referees"
+            className={`native-data-scroll${showKnockout ? ' native-data-scroll--inset' : ''}`}
+            scrollY
+            showScrollbar={false}
+          >
+            {visited.includes(3) && <RefereeRankingTable tournamentId={data.tournament.id} />}
           </NativeRefreshScroll>
         </SwiperItem>
       </Swiper>
@@ -450,6 +465,105 @@ function TeamRankingTable({ data }: { data: CompetitionDataResponse }) {
           </Text>
         </Button>
       ))}
+    </View>
+  )
+}
+
+function RefereeRankingTable({ tournamentId }: { tournamentId: string }) {
+  const [scope, setScope] = useState<'tournament' | 'all'>('tournament')
+  const [rows, setRows] = useState<TournamentRefereeSummary[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [selected, setSelected] = useState<TournamentRefereeSummary | null>(null)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError('')
+    void refereeApi
+      .listByTournament(tournamentId, scope)
+      .then((res) => {
+        if (active) setRows(res.items || [])
+      })
+      .catch((issue) => {
+        if (active) setError(issue instanceof Error ? issue.message : '裁判榜暂不可用')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [tournamentId, scope])
+
+  return (
+    <View className="native-data-panel">
+      <View className="native-team-ranking__head">
+        <Text className="native-section-title">裁判执裁榜</Text>
+        <View className="native-team-ranking__pills" role="tablist">
+          {(
+            [
+              ['tournament', '本赛事'],
+              ['all', '全部赛事'],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              className={`native-team-ranking__pill${scope === key ? ' is-active' : ''}`}
+              aria-selected={scope === key}
+              onClick={() => setScope(key)}
+            >
+              {label}
+            </Button>
+          ))}
+        </View>
+      </View>
+      <View className="native-leader native-leader--head native-team-ranking__head-row">
+        <Text>#</Text>
+        <Text>裁判员</Text>
+        <Text className="native-team-ranking__played">主裁</Text>
+        <Text className="native-team-ranking__stat">场次</Text>
+      </View>
+      {loading && <Text className="native-note">正在读取裁判执裁统计…</Text>}
+      {!loading && error && <Text className="native-error">{error}</Text>}
+      {!loading && !error && rows.length === 0 && (
+        <Text className="native-note">当前范围暂无已签字完赛的裁判执裁记录</Text>
+      )}
+      {!loading &&
+        !error &&
+        rows.map((row, idx) => (
+          <Button
+            hoverClass="native-press"
+            hoverStartTime={0}
+            hoverStayTime={60}
+            className="native-leader native-team-ranking__row"
+            key={row.refereeKey}
+            onClick={() => setSelected(row)}
+          >
+            <Text className={`native-leader__rank native-leader__rank--${idx + 1}`}>{idx + 1}</Text>
+            <View className="native-team-ranking__team">
+              <View>
+                <Text className="native-leader__name">{row.displayName}</Text>
+                <Text className="native-team-ranking__meta">
+                  边裁 {row.assistantMatches} · 四官 {row.fourthOfficialMatches}
+                  {row.yellowCards > 0 || row.redCards > 0
+                    ? ` · 黄${row.yellowCards} 红${row.redCards}`
+                    : ''}
+                </Text>
+              </View>
+            </View>
+            <Text className="native-team-ranking__played">{row.refereeMatches}</Text>
+            <Text className="native-leader__value native-team-ranking__stat">{row.totalMatches}</Text>
+          </Button>
+        ))}
+      {selected && (
+        <NativeRefereeModal
+          refereeKey={selected.refereeKey}
+          displayName={selected.displayName}
+          tournamentId={tournamentId}
+          onClose={() => setSelected(null)}
+        />
+      )}
     </View>
   )
 }

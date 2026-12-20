@@ -32,6 +32,7 @@ import { ApiHttpException } from '../common/api-http.exception'
 import { selectPublicTournament } from '../common/public-tournament'
 import { withSeasonTeamProfile } from '../common/season-team-profile'
 import { fixedCaptainFacts, matchOfficials } from '../common/official-personnel'
+import { buildPlayerCareerHighlights } from './player-career.logic'
 import { isDemoFixtureOrganization } from '../common/demo-fixture-organization'
 import { PrismaService } from '../database/prisma.service'
 import { MediaService, postImageUrls, commentImageUrls } from '../media/media.service'
@@ -1763,6 +1764,61 @@ export class ExperienceService {
       take: 50,
     })
 
+    const recentMatches = schedule.map(
+      ({ match, starter, minutesPlayed, appearanceRecorded, participationConfirmed }) => {
+        const recordedTeamId =
+          appearances.find((a) => a.matchId === match.id)?.teamId ??
+          events.find(
+            (e) =>
+              e.matchId === match.id &&
+              ['GOAL', 'OWN_GOAL', 'SUBSTITUTION'].includes(e.type) &&
+              (e.playerId === playerId || e.relatedPlayerId === playerId),
+          )?.teamId ??
+          null
+        const fallbackTeamIds = new Set([
+          ...effectiveMemberships.filter((m) => m.status === 'ACTIVE').map((m) => m.teamId),
+          ...(snapshot ? [snapshot.rosterSnapshot.teamId] : []),
+          ...scheduleSnapshots.map((s) => s.teamId),
+        ])
+        const playerTeamId =
+          recordedTeamId &&
+          (recordedTeamId === match.homeTeamId || recordedTeamId === match.awayTeamId)
+            ? recordedTeamId
+            : match.homeTeamId && fallbackTeamIds.has(match.homeTeamId)
+              ? match.homeTeamId
+              : match.awayTeamId && fallbackTeamIds.has(match.awayTeamId)
+                ? match.awayTeamId
+                : null
+        return {
+          ...mapResultMatch(
+            match,
+            officialByTournament.get(match.tournamentId) ?? null,
+            inferredRounds.get(match.id),
+          ),
+          starter,
+          minutesPlayed,
+          appearanceRecorded,
+          participationConfirmed,
+          playerTeamId,
+        }
+      },
+    )
+
+    const primaryTeamObj = snapshot
+      ? mapTeam(snapshot.rosterSnapshot.team)
+      : activeMembership
+        ? mapTeam(activeMembership.team)
+        : null
+
+    const careerHighlights = buildPlayerCareerHighlights({
+      playerId,
+      position: player.position,
+      fallbackTeamName: primaryTeamObj?.shortName ?? primaryTeamObj?.name ?? null,
+      snapshotTournamentIds: playerSnapshotRows.map((row) => row.tournamentId),
+      matches: recentMatches,
+      events: events.filter((event) => completedIds.has(event.matchId)),
+    })
+
     return {
       id: player.id,
       person: account,
@@ -1790,55 +1846,19 @@ export class ExperienceService {
         passing: player.ratingPassing,
         defending: player.ratingDefending,
       },
-      team: snapshot
-        ? mapTeam(snapshot.rosterSnapshot.team)
-        : activeMembership
-          ? mapTeam(activeMembership.team)
-          : null,
+      team: primaryTeamObj,
       rosterSource: snapshot ? 'OFFICIAL_SNAPSHOT' : 'TEAM_MEMBERSHIP',
       tournamentName: snapshot?.rosterSnapshot.tournament.name ?? null,
-      stats: playerStats,
+      stats: {
+        ...playerStats,
+        wins: careerHighlights.wins,
+        cleanSheets: careerHighlights.cleanSheets,
+        seasonsCount: careerHighlights.seasonsCount,
+      },
+      careerHighlights,
       resultsMode: resultContext.mode,
       appearanceRecording: resultContext.mode === 'DEMO' ? 'DEMO' : 'EXISTING_MATCH_RECORDS',
-      recentMatches: schedule.map(
-        ({ match, starter, minutesPlayed, appearanceRecorded, participationConfirmed }) => {
-          const recordedTeamId =
-            appearances.find((a) => a.matchId === match.id)?.teamId ??
-            events.find(
-              (e) =>
-                e.matchId === match.id &&
-                ['GOAL', 'OWN_GOAL', 'SUBSTITUTION'].includes(e.type) &&
-                (e.playerId === playerId || e.relatedPlayerId === playerId),
-            )?.teamId ??
-            null
-          const fallbackTeamIds = new Set([
-            ...effectiveMemberships.filter((m) => m.status === 'ACTIVE').map((m) => m.teamId),
-            ...(snapshot ? [snapshot.rosterSnapshot.teamId] : []),
-            ...scheduleSnapshots.map((s) => s.teamId),
-          ])
-          const playerTeamId =
-            recordedTeamId &&
-            (recordedTeamId === match.homeTeamId || recordedTeamId === match.awayTeamId)
-              ? recordedTeamId
-              : match.homeTeamId && fallbackTeamIds.has(match.homeTeamId)
-                ? match.homeTeamId
-                : match.awayTeamId && fallbackTeamIds.has(match.awayTeamId)
-                  ? match.awayTeamId
-                  : null
-          return {
-            ...mapResultMatch(
-              match,
-              officialByTournament.get(match.tournamentId) ?? null,
-              inferredRounds.get(match.id),
-            ),
-            starter,
-            minutesPlayed,
-            appearanceRecorded,
-            participationConfirmed,
-            playerTeamId,
-          }
-        },
-      ),
+      recentMatches,
     }
   }
 

@@ -155,16 +155,21 @@ export class ResultsService {
           tournamentId,
           ruleVersionId: row.id,
           mode: 'OFFICIAL' as const,
-          groups: groups.map((group) => ({
-            id: group.id,
-            standings: calculateResultStandings(
-              { organizationId, tournamentId, stageId: group.stageId, groupId: group.id },
-              participants.filter((team) => team.groupId === group.id).map((team) => team.teamId),
-              facts.filter((fact) => fact.groupId === group.id),
-              engine,
-              'OFFICIAL',
-            ),
-          })),
+          groups: groups.map((group) => {
+            const teamIds = participants
+              .filter((team) => team.groupId === group.id)
+              .map((team) => team.teamId)
+            return {
+              id: group.id,
+              standings: calculateResultStandings(
+                { organizationId, tournamentId, stageId: group.stageId, groupId: group.id },
+                teamIds,
+                teamIds.length ? facts.filter((fact) => fact.groupId === group.id) : [],
+                engine,
+                'OFFICIAL',
+              ),
+            }
+          }),
           confirmedResults: facts.map((fact) => {
             const score = fact.status === 'VOID' ? null : resolveScore(fact, engine)
             return {

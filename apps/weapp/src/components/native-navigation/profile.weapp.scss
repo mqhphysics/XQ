@@ -329,6 +329,116 @@
   background: #679267;
   border-radius: inherit;
 }
+.native-career-substats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  margin: 12px 0 6px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: #f3f6ef;
+  font-size: 23px;
+  color: #5b6e5d;
+}
+.native-career-block {
+  margin-top: 8px;
+}
+.native-career-season {
+  padding: 20px 22px;
+  border-radius: 16px;
+  border: 1px solid #dfe7da;
+  border-left: 6px solid #2e6642;
+  background: #f6f9f3;
+}
+.native-career-season text {
+  display: block;
+}
+.native-career-season__cup {
+  font-size: 26px;
+  font-weight: 700;
+  color: #264830;
+}
+.native-career-season__team {
+  margin-top: 4px;
+  font-size: 22px;
+  color: #778778;
+}
+.native-career-season__headline {
+  margin-top: 12px;
+  font-size: 29px;
+  font-weight: 750;
+  color: #1f3b27;
+}
+.native-career-season__summary {
+  margin-top: 6px;
+  font-size: 24px;
+  line-height: 1.5;
+  color: #4f6351;
+}
+.native-career-classic.native-career-classic {
+  display: block;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 20px 22px;
+  border: 1px solid #dfe6da;
+  border-radius: 16px;
+  background: #fff;
+  text-align: left;
+  box-sizing: border-box;
+  line-height: 1.4;
+}
+.native-career-classic::after {
+  border: 0;
+}
+.native-career-classic__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 22px;
+  color: #7b8a7c;
+}
+.native-career-classic__tag {
+  color: #3a6a4b;
+  font-weight: 600;
+}
+.native-career-classic__scoreline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin: 14px 0 12px;
+}
+.native-career-classic__team {
+  flex: 1;
+  text-align: right;
+  font-size: 27px;
+  font-weight: 700;
+  color: #213d29;
+}
+.native-career-classic__team--away {
+  text-align: left;
+}
+.native-career-classic__pill {
+  padding: 6px 20px;
+  border-radius: 12px;
+  background: #1f422c;
+  color: #fff;
+  font-size: 27px;
+  font-weight: 750;
+}
+.native-career-classic__headline {
+  display: block;
+  font-size: 27px;
+  font-weight: 700;
+  color: #23422c;
+}
+.native-career-classic__summary {
+  display: block;
+  margin-top: 6px;
+  font-size: 23px;
+  color: #637565;
+}
 .native-team-honors {
   display: flex;
   flex-direction: column;

@@ -9947,6 +9947,112 @@
             }
           }
         },
+        "summary": "按用户 ID 读取公开裁判档案与执裁记录",
+        "tags": [
+          "referee-profile"
+        ]
+      }
+    },
+    "/api/public/players/{playerId}/referee": {
+      "get": {
+        "operationId": "RefereeProfileController_readByPlayer",
+        "parameters": [
+          {
+            "name": "playerId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefereeProfileDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "按球员 ID 读取该球员关联的公开裁判档案与执裁记录",
+        "tags": [
+          "referee-profile"
+        ]
+      }
+    },
+    "/api/public/referees/{refereeKey}": {
+      "get": {
+        "operationId": "RefereeProfileController_readByKey",
+        "parameters": [
+          {
+            "name": "refereeKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefereeProfileDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "按公开裁判标识读取任意执裁人员的公开档案（支持未注册账号或未建球员档案裁判）",
+        "tags": [
+          "referee-profile"
+        ]
+      }
+    },
+    "/api/public/tournaments/{tournamentId}/referees": {
+      "get": {
+        "operationId": "RefereeProfileController_listTournamentReferees",
+        "parameters": [
+          {
+            "name": "tournamentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "tournament",
+                "all"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TournamentRefereesResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "读取赛事或全站公开裁判执裁榜",
         "tags": [
           "referee-profile"
         ]
@@ -9977,6 +10083,7 @@
             }
           }
         },
+        "summary": "读取比赛四官公开链接与裁判标识",
         "tags": [
           "referee-profile"
         ]
@@ -10013,6 +10120,131 @@
             "bearer": []
           }
         ],
+        "summary": "裁判本人编辑个人执裁特点介绍",
+        "tags": [
+          "referee-profile"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/officials": {
+      "get": {
+        "operationId": "RefereeProfileController_getMatchOfficials",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchOfficialsWorkspaceDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取比赛四官表实录与赛前排班裁判工作区",
+        "tags": [
+          "referee-profile"
+        ]
+      },
+      "put": {
+        "operationId": "RefereeProfileController_saveMatchOfficials",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveMatchOfficialsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchOfficialsWorkspaceDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "保存比赛四官表实录裁判或更新赛前裁判排班",
+        "tags": [
+          "referee-profile"
+        ]
+      }
+    },
+    "/api/matches/{matchId}/officials/candidates": {
+      "get": {
+        "operationId": "RefereeProfileController_searchCandidates",
+        "parameters": [
+          {
+            "name": "matchId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchOfficialCandidatesResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "检索可选裁判人员（优先返回高频执裁裁判）",
         "tags": [
           "referee-profile"
         ]
@@ -10022,7 +10254,7 @@
   "info": {
     "title": "晓球 API",
     "description": "",
-    "version": "0.9.18",
+    "version": "0.9.20",
     "contact": {}
   },
   "tags": [],
@@ -12034,6 +12266,13 @@
             "nullable": true,
             "format": "uuid",
             "description": "已有球员档案时返回；裁判无需创建球员档案"
+          },
+          "assignment": {
+            "type": "string",
+            "enum": [
+              "SIGNED",
+              "SCHEDULED"
+            ]
           }
         },
         "required": [
@@ -14930,6 +15169,49 @@
           "playerId"
         ]
       },
+      "OfficialSheetAiOfficialResultDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "REFEREE",
+              "ASSISTANT_REFEREE_1",
+              "ASSISTANT_REFEREE_2",
+              "FOURTH_OFFICIAL"
+            ]
+          },
+          "rawName": {
+            "type": "string"
+          },
+          "studentRecordId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "HIGH",
+              "LOW"
+            ]
+          },
+          "ambiguous": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "role",
+          "rawName",
+          "studentRecordId",
+          "displayName",
+          "confidence",
+          "ambiguous"
+        ]
+      },
       "OfficialSheetAiParsedResultDto": {
         "type": "object",
         "properties": {
@@ -14985,6 +15267,18 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OfficialSheetAiPenaltyKickResultDto"
+            }
+          },
+          "officials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfficialSheetAiOfficialResultDto"
+            }
+          },
+          "uncertainItems": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           },
           "notes": {
@@ -17691,8 +17985,41 @@
           "tournamentId": {
             "type": "string"
           },
+          "tournamentName": {
+            "type": "string"
+          },
+          "roundLabel": {
+            "type": "string",
+            "nullable": true
+          },
           "label": {
             "type": "string"
+          },
+          "homeScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "awayScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "homePenaltyScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "awayPenaltyScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "status": {
+            "type": "string"
+          },
+          "assignment": {
+            "type": "string",
+            "enum": [
+              "SIGNED",
+              "SCHEDULED"
+            ]
           },
           "scheduledStartAt": {
             "type": "string",
@@ -17708,7 +18035,15 @@
         "required": [
           "matchId",
           "tournamentId",
+          "tournamentName",
+          "roundLabel",
           "label",
+          "homeScore",
+          "awayScore",
+          "homePenaltyScore",
+          "awayPenaltyScore",
+          "status",
+          "assignment",
           "scheduledStartAt",
           "roles"
         ]
@@ -17718,6 +18053,27 @@
         "properties": {
           "isReferee": {
             "type": "boolean"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "refereeKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "userId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "playerId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
           },
           "totalMatches": {
             "type": "number"
@@ -17745,10 +18101,21 @@
             "items": {
               "$ref": "#/components/schemas/RefereeAppearanceDto"
             }
+          },
+          "upcomingMatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefereeAppearanceDto"
+            }
           }
         },
         "required": [
           "isReferee",
+          "displayName",
+          "refereeKey",
+          "userId",
+          "playerId",
+          "avatarUrl",
           "totalMatches",
           "refereeMatches",
           "assistantMatches",
@@ -17756,13 +18123,14 @@
           "yellowCards",
           "redCards",
           "bio",
-          "matches"
+          "matches",
+          "upcomingMatches"
         ]
       },
-      "RefereePersonDto": {
+      "TournamentRefereeSummaryDto": {
         "type": "object",
         "properties": {
-          "role": {
+          "refereeKey": {
             "type": "string"
           },
           "displayName": {
@@ -17770,16 +18138,115 @@
           },
           "userId": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "format": "uuid"
           },
           "playerId": {
             "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "avatarUrl": {
+            "type": "string",
             "nullable": true
+          },
+          "totalMatches": {
+            "type": "number"
+          },
+          "refereeMatches": {
+            "type": "number"
+          },
+          "assistantMatches": {
+            "type": "number"
+          },
+          "fourthOfficialMatches": {
+            "type": "number"
+          },
+          "yellowCards": {
+            "type": "number"
+          },
+          "redCards": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "refereeKey",
+          "displayName",
+          "userId",
+          "playerId",
+          "avatarUrl",
+          "totalMatches",
+          "refereeMatches",
+          "assistantMatches",
+          "fourthOfficialMatches",
+          "yellowCards",
+          "redCards"
+        ]
+      },
+      "TournamentRefereesResponseDto": {
+        "type": "object",
+        "properties": {
+          "tournamentId": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TournamentRefereeSummaryDto"
+            }
+          }
+        },
+        "required": [
+          "tournamentId",
+          "scope",
+          "items"
+        ]
+      },
+      "RefereePersonDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "REFEREE",
+              "ASSISTANT_REFEREE_1",
+              "ASSISTANT_REFEREE_2",
+              "FOURTH_OFFICIAL"
+            ]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "assignment": {
+            "type": "string",
+            "enum": [
+              "SIGNED",
+              "SCHEDULED"
+            ]
+          },
+          "refereeKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "userId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "playerId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
           }
         },
         "required": [
           "role",
           "displayName",
+          "assignment",
+          "refereeKey",
           "userId",
           "playerId"
         ]
@@ -17808,6 +18275,198 @@
         },
         "required": [
           "bio"
+        ]
+      },
+      "MatchOfficialSlotDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "REFEREE",
+              "ASSISTANT_REFEREE_1",
+              "ASSISTANT_REFEREE_2",
+              "FOURTH_OFFICIAL"
+            ]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "studentRecordId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "studentNumberMasked": {
+            "type": "string",
+            "nullable": true
+          },
+          "collegeName": {
+            "type": "string",
+            "nullable": true
+          },
+          "userId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "playerId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "role",
+          "displayName",
+          "studentRecordId",
+          "studentNumberMasked",
+          "collegeName",
+          "userId",
+          "playerId"
+        ]
+      },
+      "MatchOfficialsWorkspaceDto": {
+        "type": "object",
+        "properties": {
+          "matchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tournamentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "canEditSigned": {
+            "type": "boolean"
+          },
+          "canEditScheduled": {
+            "type": "boolean"
+          },
+          "signed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchOfficialSlotDto"
+            }
+          },
+          "scheduled": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchOfficialSlotDto"
+            }
+          }
+        },
+        "required": [
+          "matchId",
+          "tournamentId",
+          "canEditSigned",
+          "canEditScheduled",
+          "signed",
+          "scheduled"
+        ]
+      },
+      "MatchOfficialCandidateDto": {
+        "type": "object",
+        "properties": {
+          "studentRecordId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "realName": {
+            "type": "string"
+          },
+          "collegeName": {
+            "type": "string"
+          },
+          "academicYear": {
+            "type": "string"
+          },
+          "studentNumberMasked": {
+            "type": "string",
+            "nullable": true
+          },
+          "pastMatchesCount": {
+            "type": "number"
+          },
+          "hasPlayerProfile": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "studentRecordId",
+          "realName",
+          "collegeName",
+          "academicYear",
+          "studentNumberMasked",
+          "pastMatchesCount",
+          "hasPlayerProfile"
+        ]
+      },
+      "MatchOfficialCandidatesResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchOfficialCandidateDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "SaveMatchOfficialItemDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "REFEREE",
+              "ASSISTANT_REFEREE_1",
+              "ASSISTANT_REFEREE_2",
+              "FOURTH_OFFICIAL"
+            ]
+          },
+          "studentRecordId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "SaveMatchOfficialsDto": {
+        "type": "object",
+        "properties": {
+          "assignment": {
+            "type": "string",
+            "enum": [
+              "SIGNED",
+              "SCHEDULED"
+            ]
+          },
+          "officials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaveMatchOfficialItemDto"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 240
+          }
+        },
+        "required": [
+          "assignment",
+          "officials"
         ]
       }
     }

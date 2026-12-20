@@ -17,6 +17,7 @@ import { NativeMatchIcon } from '../../features/readonly-match/match-icons.weapp
 import { NativePlayerFace } from './player-face.weapp'
 import { lineupBadges } from '../../features/readonly-match/lineup-badges.weapp'
 import { openPerson } from '../../features/product/person-navigation'
+import { NativeRefereeModal } from '../../features/referee-profile/panel.weapp'
 
 type Player = MatchExperienceResponse['lineups'][number]['players'][number]
 export function NativePlayerPortrait({
@@ -71,13 +72,18 @@ export function NativeLineups({
       displayName: string
       playerId: string | null
       userId?: string | null
-      assignment?: 'SIGNED' | 'SCHEDULED'
+      refereeKey?: string | null | undefined
+      assignment?: 'SIGNED' | 'SCHEDULED' | undefined
     }>
   >(match.officials || [])
+  const [selectedOfficial, setSelectedOfficial] = useState<{
+    displayName: string
+    refereeKey: string
+  } | null>(null)
   useEffect(() => {
     const base = match.officials || []
     setOfficials(base)
-    if (guideMode || !base.some((official) => official.assignment !== 'SCHEDULED')) return
+    if (guideMode || !base.length) return
     let active = true
     void request<{ items: typeof officials }>(
       `/public/matches/${encodeURIComponent(match.id)}/referee-people`,
@@ -85,14 +91,20 @@ export function NativeLineups({
       .then((result) => {
         if (active)
           setOfficials(
-            base.map((official) => ({
-              ...official,
-              userId:
+            base.map((official) => {
+              const hit =
                 result.items.find(
                   (item) =>
                     item.role === official.role && item.displayName === official.displayName,
-                )?.userId ?? null,
-            })),
+                ) ?? result.items.find((item) => item.role === official.role)
+              return {
+                ...official,
+                userId: hit?.userId ?? null,
+                playerId: hit?.playerId ?? official.playerId,
+                refereeKey: hit?.refereeKey ?? null,
+                assignment: hit?.assignment ?? official.assignment,
+              }
+            }),
           )
       })
       .catch(() => {})
@@ -232,15 +244,23 @@ export function NativeLineups({
               <Text>{['主裁判', '第一助理裁判', '第二助理裁判', '第四官员'][index]}</Text>
               {official ? (
                 <Button
-                  disabled={!official.userId && !official.playerId}
+                  disabled={!official.refereeKey && !official.userId && !official.playerId}
                   onClick={() => {
-                    if (official.userId) void openPerson(official.userId, match.tournamentId)
-                    else if (official.playerId)
+                    if (official.refereeKey) {
+                      setSelectedOfficial({
+                        displayName: official.displayName,
+                        refereeKey: official.refereeKey,
+                      })
+                    } else if (official.userId) {
+                      void openPerson(official.userId, match.tournamentId)
+                    } else if (official.playerId) {
                       void openPlayer(official.playerId, match.tournamentId)
+                    }
                   }}
                 >
                   {official.displayName}
                   {official.assignment === 'SCHEDULED' ? '（排班）' : ''}
+                  {official.refereeKey || official.userId || official.playerId ? ' ›' : ''}
                 </Button>
               ) : (
                 <Text>待定</Text>
@@ -281,6 +301,14 @@ export function NativeLineups({
             <Text className="native-note">本场暂无个人事件记录</Text>
           )}
         </NativeDialog>
+      )}
+      {selectedOfficial && (
+        <NativeRefereeModal
+          refereeKey={selectedOfficial.refereeKey}
+          displayName={selectedOfficial.displayName}
+          tournamentId={match.tournamentId}
+          onClose={() => setSelectedOfficial(null)}
+        />
       )}
     </View>
   )

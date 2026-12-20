@@ -4,10 +4,13 @@ import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common'
 import { ERROR_CODES } from '@xiaoqiu/contracts'
 
 import { ApiHttpException } from '../common/api-http.exception'
+import { OFFICIAL_ROLES, type OfficialRole } from '../common/official-personnel'
 import { PrismaService } from '../database/prisma.service'
+import type { Prisma } from '../generated/prisma/client'
 import type {
   OfficialSheetAiEventResultDto,
   OfficialSheetAiJobDto,
+  OfficialSheetAiOfficialResultDto,
   OfficialSheetAiParsedResultDto,
   OfficialSheetAiPenaltyKickResultDto,
   StartOfficialSheetRecognitionDto,
@@ -21,6 +24,7 @@ const USER_DAY_LIMIT = 40
 const MATCH_HOUR_WINDOW_MS = 60 * 60 * 1000
 const MATCH_HOUR_LIMIT = 8
 const JOB_TTL_MS = 2 * 60 * 60 * 1000
+const STALE_PENDING_MS = 3 * 60 * 1000
 
 const VALID_EVENT_KINDS = new Set([
   'GOAL',
@@ -58,6 +62,12 @@ export class OfficialSheetAiService {
     this.fetchImpl = fn
   }
 
+  private get persistentStore() {
+    const candidate = (this.prisma as unknown as { officialSheetAiJob?: PrismaService['officialSheetAiJob'] })
+      .officialSheetAiJob
+    return candidate && typeof candidate.create === 'function' ? candidate : null
+  }
+
   async startRecognition(
     authorization: string | undefined,
     matchId: string,
@@ -69,9 +79,26 @@ export class OfficialSheetAiService {
     const dedupeKey = `${context.session.organizationId}:${context.match.id}:${[...sheetIds].sort().join(',')}`
     this.pruneExpiredJobs()
 
-    for (const existing of this.jobs.values()) {
-      if (existing.dedupeKey === dedupeKey && existing.status === 'PENDING') {
-        return this.serializeJob(existing)
+    const store = this.persistentStore
+    if (store) {
+      const activeCutoff = new Date(Date.now() - STALE_PENDING_MS)
+      const existingRow = await store.findFirst({
+        where: {
+          organizationId: context.session.organizationId,
+          dedupeKey,
+          status: 'PENDING',
+          createdAt: { gte: activeCutoff },
+        },
+        orderBy: { createdAt: 'desc' },
+      })
+      if (existingRow) {
+        return this.serializeDbRow(existingRow)
+      }
+    } else {
+      for (const existing of this.jobs.values()) {
+        if (existing.dedupeKey === dedupeKey && existing.status === 'PENDING') {
+          return this.serializeJob(existing)
+        }
       }
     }
 
@@ -83,7 +110,7 @@ export class OfficialSheetAiService {
       })
     }
 
-    this.assertAndRecordQuota(context.session.userId, context.match.id)
+    await this.assertAndRecordQuota(context.session.organizationId, context.session.userId, context.match.id)
 
     const job: JobRecord = {
       jobId: randomUUID(),
@@ -104,6 +131,22 @@ export class OfficialSheetAiService {
     }
     this.jobs.set(job.jobId, job)
 
+    if (store) {
+      await store.create({
+        data: {
+          id: job.jobId,
+          organizationId: job.organizationId,
+          matchId: job.matchId,
+          userId: job.userId,
+          dedupeKey: job.dedupeKey,
+          sheetIds: job.sheetIds as unknown as Prisma.InputJsonValue,
+          status: 'PENDING',
+          deferred: false,
+          notificationSent: false,
+        },
+      })
+    }
+
     void this.executeRecognition(job, context, apiKey, requestId)
     return this.serializeJob(job)
   }
@@ -117,6 +160,26 @@ export class OfficialSheetAiService {
       authorization,
       matchId,
     )
+    const store = this.persistentStore
+    if (store) {
+      const row = await store.findFirst({
+        where: { id: jobId, organizationId: session.organizationId, matchId: match.id },
+      })
+      if (row) {
+        if (row.status === 'PENDING' && Date.now() - row.createdAt.getTime() > STALE_PENDING_MS) {
+          const updated = await store.update({
+            where: { id: row.id },
+            data: {
+              status: 'FAILED',
+              error: 'AI 识别任务超时或服务重启中断，请重新提交识别',
+              completedAt: new Date(),
+            },
+          })
+          return this.serializeDbRow(updated)
+        }
+        return this.serializeDbRow(row)
+      }
+    }
     const job = this.jobs.get(jobId)
     if (!job || job.organizationId !== session.organizationId || job.matchId !== match.id) {
       throw new ApiHttpException(HttpStatus.NOT_FOUND, {
@@ -136,22 +199,106 @@ export class OfficialSheetAiService {
       authorization,
       matchId,
     )
-    const job = this.jobs.get(jobId)
-    if (!job || job.organizationId !== session.organizationId || job.matchId !== match.id) {
+    const store = this.persistentStore
+    const memJob = this.jobs.get(jobId)
+
+    if (store) {
+      const row = await store.findFirst({
+        where: { id: jobId, organizationId: session.organizationId, matchId: match.id },
+      })
+      if (!row) {
+        throw new ApiHttpException(HttpStatus.NOT_FOUND, {
+          code: ERROR_CODES.NOT_FOUND,
+          message: '识别任务不存在或已过期',
+        })
+      }
+      const updated = await store.update({
+        where: { id: row.id },
+        data: { deferred: true, deferredUserId: session.userId },
+      })
+      if (memJob) {
+        memJob.deferred = true
+        memJob.deferredUserId = session.userId
+      }
+      if (updated.status !== 'PENDING' && !updated.notificationSent) {
+        const matchRow = await this.prisma.match.findFirst({
+          where: { id: match.id, organizationId: session.organizationId },
+          select: { title: true },
+        })
+        await this.notifyDeferredUser(
+          this.jobFromDbRow(updated, matchRow?.title ?? memJob?.matchTitleCache ?? '本场比赛'),
+          matchRow?.title ?? memJob?.matchTitleCache ?? '本场比赛',
+        )
+        await store
+          .update({ where: { id: row.id }, data: { notificationSent: true } })
+          .catch(() => undefined)
+        if (memJob) memJob.notificationSent = true
+      }
+      return this.serializeDbRow(updated)
+    }
+
+    if (!memJob || memJob.organizationId !== session.organizationId || memJob.matchId !== match.id) {
       throw new ApiHttpException(HttpStatus.NOT_FOUND, {
         code: ERROR_CODES.NOT_FOUND,
         message: '识别任务不存在或已过期',
       })
     }
-    job.deferred = true
-    job.deferredUserId = session.userId
-    if (job.status !== 'PENDING' && !job.notificationSent) {
-      await this.notifyDeferredUser(job, job.matchTitleCache)
+    memJob.deferred = true
+    memJob.deferredUserId = session.userId
+    if (memJob.status !== 'PENDING' && !memJob.notificationSent) {
+      await this.notifyDeferredUser(memJob, memJob.matchTitleCache)
     }
-    return this.serializeJob(job)
+    return this.serializeJob(memJob)
   }
 
-  private assertAndRecordQuota(userId: string, matchId: string) {
+  private async assertAndRecordQuota(organizationId: string, userId: string, matchId: string) {
+    const store = this.persistentStore
+    if (store) {
+      const now = Date.now()
+      const [recent10m, recentDay, matchHour] = await Promise.all([
+        store.count({
+          where: {
+            organizationId,
+            userId,
+            createdAt: { gte: new Date(now - USER_TEN_MINUTE_WINDOW_MS) },
+          },
+        }),
+        store.count({
+          where: {
+            organizationId,
+            userId,
+            createdAt: { gte: new Date(now - USER_DAY_WINDOW_MS) },
+          },
+        }),
+        store.count({
+          where: {
+            organizationId,
+            matchId,
+            createdAt: { gte: new Date(now - MATCH_HOUR_WINDOW_MS) },
+          },
+        }),
+      ])
+      if (recent10m >= USER_TEN_MINUTE_LIMIT) {
+        throw new ApiHttpException(HttpStatus.TOO_MANY_REQUESTS, {
+          code: ERROR_CODES.CONFLICT,
+          message: '10 分钟内四官表 AI 识别次数较多，请稍后再试或直接手动录入',
+        })
+      }
+      if (recentDay >= USER_DAY_LIMIT) {
+        throw new ApiHttpException(HttpStatus.TOO_MANY_REQUESTS, {
+          code: ERROR_CODES.CONFLICT,
+          message: '今日四官表 AI 识别已达上限（40 次），请明日再试或直接手动录入',
+        })
+      }
+      if (matchHour >= MATCH_HOUR_LIMIT) {
+        throw new ApiHttpException(HttpStatus.TOO_MANY_REQUESTS, {
+          code: ERROR_CODES.CONFLICT,
+          message: '本场 1 小时内 AI 识别次数已达上限，请稍后再试或直接手动录入',
+        })
+      }
+      return
+    }
+
     const now = Date.now()
     const userTimestamps = (this.userUsage.get(userId) ?? []).filter(
       (t) => now - t < USER_DAY_WINDOW_MS,
@@ -186,6 +333,61 @@ export class OfficialSheetAiService {
     this.matchUsage.set(matchId, matchTimestamps)
   }
 
+  private async matchRecognizedOfficials(
+    organizationId: string,
+    rawOfficials: Array<{ role: OfficialRole; rawName: string }>,
+    uncertainItems: string[],
+  ): Promise<OfficialSheetAiOfficialResultDto[]> {
+    if (!rawOfficials.length) return []
+    const studentModel = (this.prisma as unknown as { studentRecord?: PrismaService['studentRecord'] })
+      .studentRecord
+    const uniqueNames = [...new Set(rawOfficials.map((o) => o.rawName))]
+    const students =
+      studentModel && typeof studentModel.findMany === 'function'
+        ? await studentModel.findMany({
+            where: {
+              organizationId,
+              status: 'ACTIVE',
+              realName: { in: uniqueNames },
+            },
+            select: { id: true, realName: true },
+          })
+        : []
+
+    return rawOfficials.map((item) => {
+      const hits = students.filter((s) => s.realName === item.rawName)
+      if (hits.length === 1) {
+        return {
+          role: item.role,
+          rawName: item.rawName,
+          studentRecordId: hits[0]!.id,
+          displayName: hits[0]!.realName,
+          confidence: 'HIGH',
+          ambiguous: false,
+        }
+      }
+      if (hits.length > 1) {
+        uncertainItems.push(`裁判「${item.rawName}」在名单中有多位同名同学，请在裁判栏手动确认`)
+        return {
+          role: item.role,
+          rawName: item.rawName,
+          studentRecordId: null,
+          displayName: item.rawName,
+          confidence: 'LOW',
+          ambiguous: true,
+        }
+      }
+      return {
+        role: item.role,
+        rawName: item.rawName,
+        studentRecordId: null,
+        displayName: item.rawName,
+        confidence: 'LOW',
+        ambiguous: false,
+      }
+    })
+  }
+
   private async executeRecognition(
     job: JobRecord & { matchTitleCache?: string },
     context: RecognitionContext,
@@ -196,12 +398,22 @@ export class OfficialSheetAiService {
     const baseUrl = (process.env.SHEET_AI_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '')
     const model = process.env.SHEET_AI_MODEL || 'deepseek-flash'
     const startedAt = Date.now()
+    const store = this.persistentStore
     try {
       const prompt = this.buildPrompt(context)
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 90_000)
       let rawText = ''
       try {
+        const userContent: Array<
+          { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
+        > = [{ type: 'text', text: prompt.user }]
+        for (const [index, sheet] of context.sheets.entries()) {
+          const label = sheet.pageLabel?.trim() || `第${index + 1}页`
+          userContent.push({ type: 'text', text: `【第 ${index + 1}/${context.sheets.length} 张 · ${label}】` })
+          userContent.push({ type: 'image_url', image_url: { url: sheet.dataUrl } })
+        }
+
         const response = await this.fetchImpl(`${baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
@@ -216,16 +428,7 @@ export class OfficialSheetAiService {
             max_tokens: 4096,
             messages: [
               { role: 'system', content: prompt.system },
-              {
-                role: 'user',
-                content: [
-                  { type: 'text', text: prompt.user },
-                  ...context.sheets.map((sheet) => ({
-                    type: 'image_url',
-                    image_url: { url: sheet.dataUrl },
-                  })),
-                ],
-              },
+              { role: 'user', content: userContent },
             ],
           }),
         })
@@ -241,11 +444,38 @@ export class OfficialSheetAiService {
         clearTimeout(timer)
       }
 
-      const parsed = normalizeRecognizedResult(rawText, context)
+      const { result: parsed, rawOfficials } = normalizeRecognizedResult(rawText, context)
+      const uncertainItems = [...(parsed.uncertainItems ?? [])]
+      const matchedOfficials = await this.matchRecognizedOfficials(
+        job.organizationId,
+        rawOfficials,
+        uncertainItems,
+      )
+      const finalResult: OfficialSheetAiParsedResultDto = {
+        ...parsed,
+        officials: matchedOfficials,
+        uncertainItems: [...new Set(uncertainItems)].slice(0, 12),
+      }
+
+      const completedAt = new Date()
       job.status = 'COMPLETED'
-      job.result = parsed
+      job.result = finalResult
       job.error = null
-      job.completedAt = new Date().toISOString()
+      job.completedAt = completedAt.toISOString()
+
+      if (store) {
+        await store
+          .update({
+            where: { id: job.jobId },
+            data: {
+              status: 'COMPLETED',
+              error: null,
+              result: finalResult as unknown as Prisma.InputJsonValue,
+              completedAt,
+            },
+          })
+          .catch(() => undefined)
+      }
 
       await this.sheets.saveRecognitionOutcome({
         organizationId: job.organizationId,
@@ -254,16 +484,26 @@ export class OfficialSheetAiService {
         sheetIds: job.sheetIds,
         status: 'PROCESSED',
         note: `DeepSeek AI 识别完成（${Date.now() - startedAt}ms）`,
-        result: parsed as unknown as Record<string, unknown>,
+        result: finalResult as unknown as Record<string, unknown>,
         requestId,
       })
     } catch (error) {
       const message =
         error instanceof Error ? error.message.slice(0, 240) : '四官表 AI 识别失败，请人工核对录入'
       this.logger.warn(`Official sheet AI failed (${job.matchId}): ${message}`)
+      const completedAt = new Date()
       job.status = 'FAILED'
       job.error = message
-      job.completedAt = new Date().toISOString()
+      job.completedAt = completedAt.toISOString()
+
+      if (store) {
+        await store
+          .update({
+            where: { id: job.jobId },
+            data: { status: 'FAILED', error: message, completedAt },
+          })
+          .catch(() => undefined)
+      }
 
       await this.sheets
         .saveRecognitionOutcome({
@@ -279,7 +519,19 @@ export class OfficialSheetAiService {
         .catch(() => undefined)
     }
 
-    if (job.deferred && !job.notificationSent) {
+    if (store) {
+      const latestRow = await store.findUnique({ where: { id: job.jobId } }).catch(() => null)
+      if (latestRow?.deferred && !latestRow.notificationSent) {
+        await this.notifyDeferredUser(
+          this.jobFromDbRow(latestRow, context.match.title),
+          context.match.title,
+        )
+        await store
+          .update({ where: { id: job.jobId }, data: { notificationSent: true } })
+          .catch(() => undefined)
+        job.notificationSent = true
+      }
+    } else if (job.deferred && !job.notificationSent) {
       await this.notifyDeferredUser(job, context.match.title)
     }
   }
@@ -332,12 +584,14 @@ export class OfficialSheetAiService {
     return {
       system: [
         '你是校园八人制足球赛事“四官表（第四官员比赛记录表）”视觉识别助手。',
-        '请仔细阅读照片中的所有信息，并与提供的主客队名单（球衣号码与姓名）准确匹配后，仅输出合法的 JSON 对象（不要使用 markdown 代码块或多余解释）。',
+        '请仔细阅读全部页照片中的所有信息（含表头比分、勾选首发、进球/红黄牌/换人/点球明细，以及表尾裁判员签字栏），并与提供的主客队名单（球衣号码与姓名）准确匹配后，仅输出合法的 JSON 对象（不要使用 markdown 代码块或多余解释）。',
         '无法辨认的字段请填 null 或空数组，禁止编造名单以外的 playerId。',
-        '重要计时与首发规则：',
+        '重要计时、首发与裁判规则：',
         '1. 表中常见的读秒格式如 12\'27、16\'05、38\'34、47\'27、52\'38、57\'35，表示“第12分27秒”等秒表计时，撇号前的数字是 minute（12、16、38、47、52、57），撇号后的两位数字是秒数，绝对不能填入 addedMinute！addedMinute 仅当表中在半场或全场节点明确标注 +X（如 30+2、60+1、20+1、40+2）时填写，其余情况一律填 ""。',
         '2. 若事件时间写为当日现实钟点（如 12:38），请对照表头“上半场开始时间/下半场开始时间”换算为比赛分钟（校园八人制通常男足半场30分钟/全场60分钟，女足半场20分钟/全场40分钟）。',
         '3. homeStarters / awayStarters：校园八人制每队首发最多 8 人，只收入表内有明确手写对勾（✓ / √ / 圈标）的首发球员（每队最多 8 人）；若整队名单完全没有勾选标记，则返回 []，禁止把整份印刷大名单全部塞入首发。',
+        '4. officials：请识别表尾“裁判员 / 主裁判 / 第一助理裁判 / 第二助理裁判 / 第四官员”栏中的手写或印刷中文姓名，无法辨认则跳过，不要编造。',
+        '5. uncertainItems：将字迹潦草、号码模糊、时间不确定或可能辨认偏差的项用简短中文列在 uncertainItems 数组中，方便记录员重点核对。',
       ].join('\n'),
       user: [
         `比赛：${context.match.title}（${context.match.isKnockout ? '淘汰赛' : '小组赛/常规赛'}）`,
@@ -370,7 +624,11 @@ export class OfficialSheetAiService {
         '  "penaltyKicks": [',
         '    { "round": 1, "side": "HOME" | "AWAY", "outcome": "SCORED" | "MISSED", "playerId": "playerId or null" }',
         '  ],',
-        '  "notes": "识别到的补充备注或不确定项说明"',
+        '  "officials": [',
+        '    { "role": "REFEREE" | "ASSISTANT_REFEREE_1" | "ASSISTANT_REFEREE_2" | "FOURTH_OFFICIAL", "name": "裁判中文姓名" }',
+        '  ],',
+        '  "uncertainItems": ["字迹或号码需人工核对的简短说明"],',
+        '  "notes": "识别到的补充备注"',
         '}',
       ].join('\n'),
     }
@@ -396,12 +654,71 @@ export class OfficialSheetAiService {
       completedAt: job.completedAt,
     }
   }
+
+  private serializeDbRow(row: {
+    id: string
+    matchId: string
+    status: string
+    deferred: boolean
+    sheetIds: unknown
+    error: string | null
+    result: unknown
+    createdAt: Date
+    completedAt: Date | null
+  }): OfficialSheetAiJobDto {
+    return {
+      jobId: row.id,
+      matchId: row.matchId,
+      status: (row.status === 'COMPLETED' || row.status === 'FAILED' ? row.status : 'PENDING'),
+      deferred: row.deferred,
+      sheetIds: Array.isArray(row.sheetIds)
+        ? row.sheetIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      error: row.error,
+      result: (row.result as OfficialSheetAiParsedResultDto | null) ?? null,
+      createdAt: row.createdAt.toISOString(),
+      completedAt: row.completedAt?.toISOString() ?? null,
+    }
+  }
+
+  private jobFromDbRow(
+    row: {
+      id: string
+      organizationId: string
+      matchId: string
+      userId: string
+      dedupeKey: string
+      sheetIds: unknown
+      status: string
+      deferred: boolean
+      deferredUserId: string | null
+      notificationSent: boolean
+      error: string | null
+      result: unknown
+      createdAt: Date
+      completedAt: Date | null
+    },
+    matchTitleCache: string,
+  ): JobRecord {
+    return {
+      ...this.serializeDbRow(row),
+      organizationId: row.organizationId,
+      userId: row.userId,
+      dedupeKey: row.dedupeKey,
+      deferredUserId: row.deferredUserId,
+      notificationSent: row.notificationSent,
+      matchTitleCache,
+    }
+  }
 }
 
 function normalizeRecognizedResult(
   rawText: string,
   context: RecognitionContext,
-): OfficialSheetAiParsedResultDto {
+): {
+  result: OfficialSheetAiParsedResultDto
+  rawOfficials: Array<{ role: OfficialRole; rawName: string }>
+} {
   const cleaned = rawText
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
@@ -416,7 +733,12 @@ function normalizeRecognizedResult(
   const homeIds = new Set(context.match.homePlayers.map((p) => p.playerId))
   const awayIds = new Set(context.match.awayPlayers.map((p) => p.playerId))
   const clampScore = (v: unknown): number | null => {
-    const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,2}$/.test(v.trim()) ? Number(v.trim()) : NaN
+    const n =
+      typeof v === 'number'
+        ? v
+        : typeof v === 'string' && /^\d{1,2}$/.test(v.trim())
+          ? Number(v.trim())
+          : NaN
     return Number.isInteger(n) && n >= 0 && n <= 99 ? n : null
   }
   const pickPlayer = (side: 'HOME' | 'AWAY', id: unknown): string => {
@@ -439,7 +761,8 @@ function normalizeRecognizedResult(
       const item = raw as Record<string, unknown>
       const side = item.side === 'HOME' || item.side === 'AWAY' ? item.side : null
       const kind =
-        typeof item.kind === 'string' && VALID_EVENT_KINDS.has(item.kind as OfficialSheetAiEventResultDto['kind'])
+        typeof item.kind === 'string' &&
+        VALID_EVENT_KINDS.has(item.kind as OfficialSheetAiEventResultDto['kind'])
           ? (item.kind as OfficialSheetAiEventResultDto['kind'])
           : null
       if (!side || !kind) continue
@@ -488,18 +811,51 @@ function normalizeRecognizedResult(
       ? parsed.outcome
       : null
 
+  const rawOfficials: Array<{ role: OfficialRole; rawName: string }> = []
+  const seenRoles = new Set<OfficialRole>()
+  if (Array.isArray(parsed.officials)) {
+    for (const raw of parsed.officials) {
+      if (!raw || typeof raw !== 'object') continue
+      const item = raw as Record<string, unknown>
+      const role = OFFICIAL_ROLES.includes(item.role as OfficialRole)
+        ? (item.role as OfficialRole)
+        : null
+      const rawName =
+        typeof item.name === 'string'
+          ? item.name.trim()
+          : typeof item.displayName === 'string'
+            ? item.displayName.trim()
+            : ''
+      if (!role || !rawName || rawName.length > 40 || seenRoles.has(role)) continue
+      seenRoles.add(role)
+      rawOfficials.push({ role, rawName })
+    }
+  }
+
+  const uncertainItems = Array.isArray(parsed.uncertainItems)
+    ? parsed.uncertainItems
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim().slice(0, 140))
+        .slice(0, 10)
+    : []
+
   return {
-    homeScore: clampScore(parsed.homeScore),
-    awayScore: clampScore(parsed.awayScore),
-    homePenaltyScore: clampScore(parsed.homePenaltyScore),
-    awayPenaltyScore: clampScore(parsed.awayPenaltyScore),
-    outcome,
-    homeStarters,
-    awayStarters,
-    events,
-    penaltyRounds,
-    penaltyKicks,
-    notes: typeof parsed.notes === 'string' ? parsed.notes.slice(0, 600) : '',
+    result: {
+      homeScore: clampScore(parsed.homeScore),
+      awayScore: clampScore(parsed.awayScore),
+      homePenaltyScore: clampScore(parsed.homePenaltyScore),
+      awayPenaltyScore: clampScore(parsed.awayPenaltyScore),
+      outcome,
+      homeStarters,
+      awayStarters,
+      events,
+      penaltyRounds,
+      penaltyKicks,
+      officials: [],
+      uncertainItems,
+      notes: typeof parsed.notes === 'string' ? parsed.notes.slice(0, 600) : '',
+    },
+    rawOfficials,
   }
 }
 
@@ -512,7 +868,12 @@ function parseSheetEventMinute(
   let minute = ''
   let addedMinute = ''
 
-  if (typeof rawMinute === 'number' && Number.isInteger(rawMinute) && rawMinute >= 0 && rawMinute <= 120) {
+  if (
+    typeof rawMinute === 'number' &&
+    Number.isInteger(rawMinute) &&
+    rawMinute >= 0 &&
+    rawMinute <= 120
+  ) {
     minute = String(rawMinute)
   } else if (typeof rawMinute === 'string') {
     const trimmed = rawMinute.trim()
@@ -539,7 +900,6 @@ function parseSheetEventMinute(
     }
   }
 
-  // Stoppage time only occurs at regulation half/full-time boundaries (never e.g. 12+27 from 12'27 stopwatch seconds).
   const minVal = minute ? Number(minute) : NaN
   if (!Number.isInteger(minVal) || !STOPPAGE_MINUTE_BOUNDARIES.has(minVal)) {
     addedMinute = ''

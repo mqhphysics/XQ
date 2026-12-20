@@ -198,3 +198,99 @@
   padding-top: 13px;
   margin-top: 15px;
 }
+.wf-officials {
+  display: grid;
+  gap: 16px;
+  margin-top: 18px;
+}
+.wf-officials-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wf-officials-tabs button {
+  padding: 7px 14px;
+  border: 1px solid #d5ddd3;
+  border-radius: 999px;
+  background: #fff;
+  color: #395142;
+  cursor: pointer;
+}
+.wf-officials-tabs button.active {
+  background: var(--mc-accent, #235e4c);
+  border-color: var(--mc-accent, #235e4c);
+  color: #fff;
+}
+.wf-officials-grid {
+  display: grid;
+  gap: 12px;
+}
+.wf-official-card {
+  padding: 15px;
+  border: 1px solid #e3e7df;
+  border-radius: 11px;
+  background: #fafbf8;
+}
+.wf-official-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wf-official-card__head strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 16px;
+}
+.wf-official-card__meta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #6b766c;
+}
+.wf-official-picker {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #d8dfd5;
+  display: grid;
+  gap: 10px;
+}
+.wf-official-picker__list {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.wf-official-picker__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid #dfe5dc;
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+.wf-official-picker__item:hover {
+  border-color: #7ca38e;
+  background: #f3f8f4;
+}
+.wf-official-picker__item small {
+  color: #6e7b70;
+}
+.wf-official-picker__manual {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.wf-official-picker__manual input {
+  flex: 1;
+  min-width: 0;
+}
+.wf-officials-footer {
+  display: grid;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #e4e8e2;
+}

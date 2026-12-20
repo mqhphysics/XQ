@@ -33,6 +33,14 @@ import {
 } from './form.logic'
 import { NativeOfficialSheetSection } from './official-sheet.weapp'
 import { NativeScoreWheel } from '../../components/native-ui/score-wheel.weapp'
+import {
+  OFFICIAL_ROLE_ORDER,
+  officialRoleLabels,
+  refereeApi,
+  type MatchOfficialCandidate,
+  type MatchOfficialSlot,
+  type OfficialRole,
+} from '../referee-profile/repository.weapp'
 import './editor.weapp.scss'
 
 const STARTER_FORMATIONS = [
@@ -171,6 +179,46 @@ const labels = {
   YELLOW_CARD: '黄牌',
   RED_CARD: '红牌',
   SUBSTITUTION: '换人',
+}
+
+type OfficialSlotDraft = {
+  studentRecordId: string | null
+  displayName: string
+  meta?: string
+  warn?: string
+}
+type OfficialSlotMap = Partial<Record<OfficialRole, OfficialSlotDraft>>
+
+function slotsToMap(items: MatchOfficialSlot[]): OfficialSlotMap {
+  const map: OfficialSlotMap = {}
+  for (const item of items) {
+    const meta = [item.collegeName, item.studentNumberMasked].filter(Boolean).join(' · ')
+    map[item.role] = {
+      studentRecordId: item.studentRecordId,
+      displayName: item.displayName,
+      ...(meta ? { meta } : {}),
+    }
+  }
+  return map
+}
+
+function hasDuplicateOfficial(slots: OfficialSlotMap): boolean {
+  const studentIds = new Set<string>()
+  const names = new Set<string>()
+  for (const role of OFFICIAL_ROLE_ORDER) {
+    const slot = slots[role]
+    if (!slot) continue
+    if (slot.studentRecordId) {
+      if (studentIds.has(slot.studentRecordId)) return true
+      studentIds.add(slot.studentRecordId)
+    } else {
+      const key = slot.displayName.trim().toLowerCase()
+      if (!key) continue
+      if (names.has(key)) return true
+      names.add(key)
+    }
+  }
+  return false
 }
 
 function NumericComboInput({
@@ -321,7 +369,18 @@ export function NativeMatchReportDialog({
     [defaultStarters, setDefaultStarters] = useState<{ HOME: string[]; AWAY: string[] }>({
       HOME: [],
       AWAY: [],
-    })
+    }),
+    [officialsOpen, setOfficialsOpen] = useState(false),
+    [officialsTouched, setOfficialsTouched] = useState(false),
+    [canEditOfficials, setCanEditOfficials] = useState(false),
+    [officialSlots, setOfficialSlots] = useState<OfficialSlotMap>({}),
+    [scheduledSlots, setScheduledSlots] = useState<OfficialSlotMap>({}),
+    [pickingRole, setPickingRole] = useState<OfficialRole | null>(null),
+    [candidateQuery, setCandidateQuery] = useState(''),
+    [candidates, setCandidates] = useState<MatchOfficialCandidate[]>([]),
+    [candidateLoading, setCandidateLoading] = useState(false),
+    [manualOfficialName, setManualOfficialName] = useState(''),
+    [aiUncertainItems, setAiUncertainItems] = useState<string[]>([])
   const penaltyState = fields
     ? penaltyFieldState(Boolean(workspace?.isKnockout), fields)
     : 'neutral'
@@ -399,11 +458,27 @@ export function NativeMatchReportDialog({
     setStaleDraft(false)
     setStartersOpen(false)
     setStartersTouched(false)
+    setOfficialsOpen(false)
+    setOfficialsTouched(false)
+    setCanEditOfficials(false)
+    setOfficialSlots({})
+    setScheduledSlots({})
+    setPickingRole(null)
+    setCandidateQuery('')
+    setCandidates([])
+    setManualOfficialName('')
+    setAiUncertainItems([])
     try {
-      const [matchData, loadedWs] = await Promise.all([
+      const [matchData, loadedWs, officialsWs] = await Promise.all([
         initialMatch ? Promise.resolve(initialMatch) : productRepository.getMatch(matchId, true),
         nativeReportApi.load(matchId),
+        refereeApi.loadMatchWorkspace(matchId).catch(() => null),
       ])
+      if (officialsWs) {
+        setCanEditOfficials(officialsWs.canEditSigned)
+        setOfficialSlots(slotsToMap(officialsWs.signed))
+        setScheduledSlots(slotsToMap(officialsWs.scheduled))
+      }
       setMatch(matchData)
       let ws = loadedWs
       setWorkspace(ws)
@@ -459,6 +534,64 @@ export function NativeMatchReportDialog({
   useEffect(() => {
     void loadRef.current()
   }, [matchId, isGuide])
+  useEffect(() => {
+    if (!pickingRole || isGuide) return
+    let cancelled = false
+    setCandidateLoading(true)
+    const timer = setTimeout(
+      () => {
+        void refereeApi
+          .searchCandidates(matchId, candidateQuery)
+          .then((res) => {
+            if (!cancelled) setCandidates(res.items || [])
+          })
+          .catch(() => {
+            if (!cancelled) setCandidates([])
+          })
+          .finally(() => {
+            if (!cancelled) setCandidateLoading(false)
+          })
+      },
+      candidateQuery.trim() ? 220 : 0,
+    )
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [pickingRole, candidateQuery, matchId, isGuide])
+  const assignOfficial = (role: OfficialRole, draft: OfficialSlotDraft | null) => {
+    if (draft) {
+      const dup = OFFICIAL_ROLE_ORDER.some((other) => {
+        if (other === role) return false
+        const item = officialSlots[other]
+        if (!item) return false
+        if (draft.studentRecordId && item.studentRecordId) {
+          return item.studentRecordId === draft.studentRecordId
+        }
+        if (!draft.studentRecordId && !item.studentRecordId) {
+          return item.displayName.trim().toLowerCase() === draft.displayName.trim().toLowerCase()
+        }
+        return false
+      })
+      if (dup) {
+        void Taro.showToast({ title: '同一名裁判不能兼任本场两个岗位', icon: 'none' })
+        return
+      }
+    }
+    setOfficialsTouched(true)
+    setDirty(true)
+    setOfficialSlots((prev) => {
+      const next = { ...prev }
+      if (draft) next[role] = draft
+      else delete next[role]
+      return next
+    })
+    setPickingRole(null)
+    setCandidateQuery('')
+    setManualOfficialName('')
+  }
+  const filledOfficialCount = OFFICIAL_ROLE_ORDER.filter((role) => Boolean(officialSlots[role])).length
+  const scheduledOfficialCount = OFFICIAL_ROLE_ORDER.filter((role) => Boolean(scheduledSlots[role])).length
   const edit = (next: ReportFields) => {
     if (lock.current || pending.current) return
     try {
@@ -494,6 +627,11 @@ export function NativeMatchReportDialog({
         return
       }
     }
+    if (!pending.current && officialsTouched && hasDuplicateOfficial(officialSlots)) {
+      setOfficialsOpen(true)
+      setError('同一名裁判不能兼任本场两个岗位，请核对裁判员录入')
+      return
+    }
     if (isGuide && onGuideSave) {
       setDirty(false)
       onGuideSave(action, fields, starters)
@@ -523,13 +661,37 @@ export function NativeMatchReportDialog({
       if (startersTouched && (starters.HOME.length > 0 || starters.AWAY.length > 0)) {
         await syncStarterLineups(workspace, match.tournamentId, matchId, starters)
       }
+      let officialsWarning = ''
+      if (officialsTouched && canEditOfficials) {
+        try {
+          await refereeApi.saveMatchOfficials(matchId, {
+            assignment: 'SIGNED',
+            officials: OFFICIAL_ROLE_ORDER.flatMap((role) => {
+              const slot = officialSlots[role]
+              if (!slot) return []
+              return [
+                {
+                  role,
+                  studentRecordId: slot.studentRecordId,
+                  displayName: slot.displayName,
+                },
+              ]
+            }),
+            reason: '信息管理员同步录入执裁裁判',
+          })
+        } catch {
+          officialsWarning = '赛果已保存，但裁判员同步失败，请重新进入补充'
+        }
+      }
       Taro.eventCenter.trigger(nativeMatchReportChanged)
       pending.current = null
       setWaiting(false)
       setDirty(false)
       if (key) Taro.removeStorageSync(key)
       void Taro.showToast({
-        title: action === 'SAVE_LIVE' || action === 'SAVE_SCORE' ? '信息已暂存' : '赛果已确认',
+        title:
+          officialsWarning ||
+          (action === 'SAVE_LIVE' || action === 'SAVE_SCORE' ? '信息已暂存' : '赛果已确认'),
         icon: 'none',
       })
       onSaved?.()
@@ -908,6 +1070,207 @@ export function NativeMatchReportDialog({
               </>
             )}
           </View>
+          {!isGuide && (canEditOfficials || filledOfficialCount > 0) && (
+            <View className={`native-report-starters${officialsOpen ? ' is-open' : ''}`}>
+              <Button
+                className="native-report-starters__toggle"
+                disabled={busy || waiting}
+                onClick={() => setOfficialsOpen((value) => !value)}
+              >
+                <Text className="native-report-starters__toggle-text">
+                  {`裁判员录入（选填 · 已填 ${filledOfficialCount}/4）`}
+                </Text>
+                <View className={`native-select__chevron${officialsOpen ? ' is-open' : ''}`} />
+              </Button>
+              {officialsOpen && (
+                <View className="native-report-officials">
+                  {canEditOfficials && scheduledOfficialCount > 0 && filledOfficialCount === 0 && (
+                    <View className="native-report-officials__bar">
+                      <Text className="native-report-officials__hint">
+                        本场已有赛前排班（{scheduledOfficialCount} 人）
+                      </Text>
+                      <Button
+                        className="native-button native-report-starters__preset"
+                        disabled={busy || waiting}
+                        onClick={() => {
+                          setOfficialsTouched(true)
+                          setDirty(true)
+                          setOfficialSlots({ ...scheduledSlots })
+                        }}
+                      >
+                        带入赛前排班
+                      </Button>
+                    </View>
+                  )}
+                  {OFFICIAL_ROLE_ORDER.map((role) => {
+                    const slot = officialSlots[role]
+                    const picking = pickingRole === role
+                    return (
+                      <View className="native-report-official-slot" key={role}>
+                        <View className="native-report-official-slot__head">
+                          <View className="native-report-official-slot__info">
+                            <Text className="native-report-official-slot__role">
+                              {officialRoleLabels[role] || role}
+                            </Text>
+                            <Text className="native-report-official-slot__name">
+                              {slot ? slot.displayName : '未录入'}
+                            </Text>
+                            {slot?.meta && (
+                              <Text className="native-report-official-slot__meta">{slot.meta}</Text>
+                            )}
+                            {slot?.warn && (
+                              <Text className="native-report-official-slot__warn">{slot.warn}</Text>
+                            )}
+                          </View>
+                          {canEditOfficials && (
+                            <View className="native-report-official-slot__actions">
+                              <Button
+                                className="native-button native-report-official-slot__btn"
+                                disabled={busy || waiting}
+                                onClick={() => {
+                                  setPickingRole(picking ? null : role)
+                                  setCandidateQuery('')
+                                  setManualOfficialName(
+                                    !picking && slot && !slot.studentRecordId
+                                      ? slot.displayName
+                                      : '',
+                                  )
+                                }}
+                              >
+                                {picking ? '收起' : slot ? '更换' : '选择'}
+                              </Button>
+                              {slot && (
+                                <Button
+                                  className="native-button native-report-official-slot__btn is-clear"
+                                  disabled={busy || waiting}
+                                  onClick={() => assignOfficial(role, null)}
+                                >
+                                  清除
+                                </Button>
+                              )}
+                            </View>
+                          )}
+                        </View>
+                        {picking && (
+                          <View className="native-report-official-picker">
+                            <Input
+                              id={`report-official-q-${role}`}
+                              className="native-field native-report-official-picker__input"
+                              adjustPosition={false}
+                              alwaysEmbed
+                              placeholder="搜索姓名 / 学院 / 学号后几位"
+                              value={candidateQuery}
+                              maxlength={32}
+                              onFocus={() =>
+                                Taro.eventCenter?.trigger(
+                                  DIALOG_FOCUS_EVENT,
+                                  `report-official-q-${role}`,
+                                )
+                              }
+                              onBlur={() => reportDialogInputBlur()}
+                              onInput={(e) => setCandidateQuery(e.detail.value)}
+                            />
+                            {candidateLoading && (
+                              <Text className="native-report-officials__hint">正在查询裁判库…</Text>
+                            )}
+                            {!candidateLoading && candidates.length === 0 && (
+                              <Text className="native-report-officials__hint">
+                                未查到匹配学生，可在下方直接填写校外裁判姓名
+                              </Text>
+                            )}
+                            {candidates.length > 0 && (
+                              <View className="native-report-official-picker__list">
+                                {candidates.map((cand) => (
+                                  <Button
+                                    key={cand.studentRecordId}
+                                    className="native-button native-report-official-picker__item"
+                                    onClick={() =>
+                                      assignOfficial(role, {
+                                        studentRecordId: cand.studentRecordId,
+                                        displayName: cand.realName,
+                                        meta: [cand.collegeName, cand.studentNumberMasked]
+                                          .filter(Boolean)
+                                          .join(' · '),
+                                      })
+                                    }
+                                  >
+                                    <Text className="native-report-official-picker__name">
+                                      {cand.realName}
+                                    </Text>
+                                    <Text className="native-report-official-picker__sub">
+                                      {[
+                                        cand.collegeName,
+                                        cand.studentNumberMasked,
+                                        cand.pastMatchesCount > 0
+                                          ? `执裁${cand.pastMatchesCount}场`
+                                          : '',
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </Text>
+                                  </Button>
+                                ))}
+                              </View>
+                            )}
+                            <View className="native-report-official-picker__manual">
+                              <Input
+                                id={`report-official-ext-${role}`}
+                                className="native-field native-report-official-picker__manual-input"
+                                adjustPosition={false}
+                                alwaysEmbed
+                                placeholder="校外/未建档裁判姓名"
+                                value={manualOfficialName}
+                                maxlength={24}
+                                onFocus={() =>
+                                  Taro.eventCenter?.trigger(
+                                    DIALOG_FOCUS_EVENT,
+                                    `report-official-ext-${role}`,
+                                  )
+                                }
+                                onBlur={() => reportDialogInputBlur()}
+                                onInput={(e) => setManualOfficialName(e.detail.value)}
+                              />
+                              <Button
+                                className="native-button native-report-official-slot__btn"
+                                disabled={!manualOfficialName.trim()}
+                                onClick={() =>
+                                  assignOfficial(role, {
+                                    studentRecordId: null,
+                                    displayName: manualOfficialName.trim(),
+                                    meta: '校外 / 未关联学生库',
+                                  })
+                                }
+                              >
+                                填入
+                              </Button>
+                            </View>
+                          </View>
+                        )}
+                      </View>
+                    )
+                  })}
+                </View>
+              )}
+            </View>
+          )}
+          {aiUncertainItems.length > 0 && (
+            <View className="native-report-ai-warn">
+              <View className="native-report-ai-warn__head">
+                <Text className="native-report-ai-warn__title">AI 识别核对提示</Text>
+                <Text
+                  className="native-report-ai-warn__dismiss"
+                  onClick={() => setAiUncertainItems([])}
+                >
+                  知道了
+                </Text>
+              </View>
+              {aiUncertainItems.map((item, idx) => (
+                <Text className="native-report-ai-warn__item" key={`${idx}-${item}`}>
+                  · {item}
+                </Text>
+              ))}
+            </View>
+          )}
           <Text className="native-report-events-label">比赛事件（选填）</Text>
           {fields.events.map((event, index) => {
             const team = event.side === 'HOME' ? workspace.homeTeam : workspace.awayTeam,
@@ -1110,6 +1473,32 @@ export function NativeMatchReportDialog({
               AWAY: ai.awayStarters.length ? ai.awayStarters.slice(0, 8) : prev.AWAY,
             }))
           }
+          if (ai.officials?.length) {
+            setOfficialsTouched(true)
+            setOfficialsOpen(true)
+            setDirty(true)
+            setOfficialSlots((prev) => {
+              const next = { ...prev }
+              for (const item of ai.officials!) {
+                const name = (item.displayName || item.rawName || '').trim()
+                if (!name) continue
+                const warn = item.ambiguous
+                  ? '同名待核对'
+                  : item.confidence === 'LOW'
+                    ? '字迹待核对'
+                    : !item.studentRecordId
+                      ? '未匹配学生库'
+                      : undefined
+                next[item.role] = {
+                  studentRecordId: item.studentRecordId,
+                  displayName: name,
+                  ...(warn ? { warn } : {}),
+                }
+              }
+              return next
+            })
+          }
+          setAiUncertainItems((ai.uncertainItems || []).filter(Boolean))
         }}
       />
     </NativeDialog>

@@ -348,6 +348,8 @@ model Organization {
 
   matchReportRevisions   MatchReportRevision[]
   officialSheets         MatchOfficialSheet[]
+  officialSheetAiJobs    OfficialSheetAiJob[]
+  matchOfficials         MatchOfficial[]
   lineupPlans            TeamLineupPlan[]
   lineupRevisions        TeamLineupRevision[]
   resultProjections      MatchResultProjection[]
@@ -945,6 +947,7 @@ model StudentRecord {
   organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User?
   player         PlayerProfile?
+  officialAssignments MatchOfficial[]
 
   @@unique([organizationId, studentNumber])
   @@index([organizationId, cohort, status])
@@ -1186,6 +1189,8 @@ model Match {
   confirmedReportVersion Int?                    @map("confirmed_report_version")
   reportRevisions        MatchReportRevision[]
   officialSheets         MatchOfficialSheet[]
+  officialSheetAiJobs    OfficialSheetAiJob[]
+  matchOfficials         MatchOfficial[]
   lineupPlans            TeamLineupPlan[]
   resultProjections      MatchResultProjection[]
 
@@ -2156,4 +2161,52 @@ model MatchOfficialSheet {
   @@index([organizationId, matchId, deletedAt, createdAt], map: "match_official_sheets_org_match_deleted_created_idx")
   @@index([organizationId, aiStatus, deletedAt, createdAt], map: "match_official_sheets_org_ai_status_deleted_created_idx")
   @@map("match_official_sheets")
+}
+
+model MatchOfficial {
+  id              String         @id @default(uuid()) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  matchId         String         @map("match_id") @db.Uuid
+  role            String         @db.VarChar(32)
+  assignment      String         @default("SIGNED") @db.VarChar(16)
+  studentRecordId String?        @map("student_record_id") @db.Uuid
+  displayName     String         @map("display_name") @db.VarChar(120)
+  updatedByUserId String?        @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  match         Match          @relation(fields: [matchId, organizationId], references: [id, organizationId], onDelete: Cascade, map: "match_officials_match_organization_fkey")
+  studentRecord StudentRecord? @relation(fields: [studentRecordId], references: [id], onDelete: SetNull)
+
+  @@unique([matchId, role, assignment], map: "match_officials_match_role_assignment_key")
+  @@index([organizationId, matchId], map: "match_officials_org_match_idx")
+  @@index([organizationId, studentRecordId, assignment], map: "match_officials_org_student_assignment_idx")
+  @@map("match_officials")
+}
+
+model OfficialSheetAiJob {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  matchId          String    @map("match_id") @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  dedupeKey        String    @map("dedupe_key") @db.VarChar(256)
+  sheetIds         Json      @default("[]") @map("sheet_ids") @db.JsonB
+  status           String    @default("PENDING") @db.VarChar(16)
+  deferred         Boolean   @default(false)
+  deferredUserId   String?   @map("deferred_user_id") @db.Uuid
+  notificationSent Boolean   @default(false) @map("notification_sent")
+  error            String?   @db.VarChar(500)
+  result           Json?     @db.JsonB
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt      DateTime? @map("completed_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  match        Match        @relation(fields: [matchId, organizationId], references: [id, organizationId], onDelete: Cascade, map: "official_sheet_ai_jobs_match_organization_fkey")
+
+  @@index([organizationId, matchId, status, createdAt], map: "official_sheet_ai_jobs_org_match_status_idx")
+  @@index([organizationId, userId, createdAt], map: "official_sheet_ai_jobs_org_user_created_idx")
+  @@index([organizationId, dedupeKey, status], map: "official_sheet_ai_jobs_org_dedupe_status_idx")
+  @@map("official_sheet_ai_jobs")
 }

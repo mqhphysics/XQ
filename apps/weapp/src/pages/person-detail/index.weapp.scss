@@ -109,6 +109,23 @@
 .native-referee-match > text {
   color: #8a9582;
   font-size: 21px;
+  flex-shrink: 0;
+}
+.native-referee-match__meta {
+  font-size: 21px !important;
+  color: #67806c !important;
+}
+.native-referee-match--upcoming {
+  border-left: 5px solid #2f6c47 !important;
+  background: #f6faf4 !important;
+}
+.native-referee-modal-actions {
+  display: flex;
+  gap: 14px;
+  width: 100%;
+}
+.native-referee-modal-actions > button {
+  flex: 1;
 }
 .native-referee-panel textarea {
   padding: 18px;

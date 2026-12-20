@@ -26,6 +26,7 @@ import { formatPlayerAppearance } from '../../features/product/entity-tournament
 import { loadNativePlayerDetail } from '../../features/product/entity-tournaments.weapp'
 import { footLabel, positionLabel } from '../../features/product/product.format'
 import { openTeam } from '../../features/product/team-navigation'
+import { openMatch } from '../../features/product/match-navigation'
 import { openPost } from '../../features/product/post-navigation'
 import type { PlayerDetailResponse } from '../../features/product/product.types'
 import { NativeSelfPlayerDialog } from '../me/identities.weapp'
@@ -33,12 +34,14 @@ import { NativePlayerFace } from '../../components/native-ui/player-face.weapp'
 import { NativePlayerRadar } from '../../components/native-ui/player-radar.weapp'
 import { useNativeCurrentUser } from '../../features/product/current-user.weapp'
 import { ownsNativePlayer } from '../../features/product/native-profile.logic.weapp'
+import { refereeApi, type RefereeProfile } from '../../features/referee-profile/repository.weapp'
+import { NativeRefereePanel } from '../../features/referee-profile/panel.weapp'
 import {
   guidePlayerEvent,
   type GuidePlayerCommand,
 } from '../../features/getting-started/flow.logic.weapp'
 
-const tabs = ['数据', '赛程', '动态', '资料']
+const baseTabs = ['数据', '赛程', '动态', '资料']
 
 export default function NativePlayerScreen({
   playerId: suppliedPlayer,
@@ -62,6 +65,24 @@ export default function NativePlayerScreen({
   const activeTournamentId = resolvedTournamentId || tournamentId
   const user = useNativeCurrentUser()
   const ownPlayer = ownsNativePlayer(user, player)
+  const [referee, setReferee] = useState<RefereeProfile | null>(null)
+  useEffect(() => {
+    if (!playerId) return
+    let active = true
+    setReferee(null)
+    void refereeApi
+      .readByPlayer(playerId)
+      .then((value) => {
+        if (active) setReferee(value)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [playerId, attempt])
+  const hasReferee = Boolean(referee?.isReferee)
+  const tabs = hasReferee ? ['数据', '赛程', '执裁', '动态', '资料'] : baseTabs
+  const activeTab = Math.min(tab, tabs.length - 1)
   const loadSequence = useRef(0)
   /* The first-use guide opens and closes the own-profile editor while it explains it. */
   useEffect(() => {
@@ -164,36 +185,14 @@ export default function NativePlayerScreen({
               编辑球员资料
             </Button>
           )}
-          <NativeDetailTabs tabs={tabs} selected={tab} onSelect={setTab} />
+          <NativeDetailTabs tabs={tabs} selected={activeTab} onSelect={setTab} />
           <NativeContentPager
-            index={tab}
+            index={activeTab}
             onSelect={setTab}
             panelId={panel.id}
             viewportHeight={panel.height}
             ownScrollIndex={1}
             pages={[
-              <>
-                {player.posts?.length ? (
-                  player.posts.map((post) => (
-                    <PostCard key={post.id} post={post} onOpen={() => void openPost(post.id)} />
-                  ))
-                ) : (
-                  <Text className="native-profile-copy">暂无球员动态</Text>
-                )}
-              </>,
-              <NativeEntitySchedule
-                entityKey={`player:${playerId}`}
-                matches={player.recentMatches}
-                active={tab === 1}
-                compact={compact}
-                viewportHeight={panel.height}
-                emptyText="暂无赛程"
-                perspectiveTeamIds={player.team ? [player.team.id] : []}
-                renderMeta={(match) => ({
-                  appearanceLabel: formatPlayerAppearance(match),
-                  appearanceTeamId: match.playerTeamId ?? player.team?.id ?? null,
-                })}
-              />,
               <>
                 <NativeStats
                   values={[
@@ -201,10 +200,73 @@ export default function NativePlayerScreen({
                     ['首发', player.stats.starts],
                     ['分钟', player.stats.minutes],
                     ['进球', player.stats.goals],
-                    ['助攻', player.stats.assists],
-                    ['黄 / 红牌', `${player.stats.yellowCards} / ${player.stats.redCards}`],
+                    ['随队胜场', player.careerHighlights?.wins ?? player.stats.wins ?? 0],
+                    ['随队零封', player.careerHighlights?.cleanSheets ?? player.stats.cleanSheets ?? 0],
                   ]}
                 />
+                <View className="native-career-substats">
+                  <Text>助攻 {player.stats.assists}</Text>
+                  <Text>
+                    黄 / 红牌 {player.stats.yellowCards} / {player.stats.redCards}
+                  </Text>
+                  {(player.careerHighlights?.seasonsCount ?? player.stats.seasonsCount ?? 0) > 0 && (
+                    <Text>
+                      {player.careerHighlights?.seasonsCount ?? player.stats.seasonsCount} 个赛季
+                    </Text>
+                  )}
+                </View>
+                {player.careerHighlights?.signatureSeason && (
+                  <View className="native-career-block">
+                    <Text className="native-profile-section-title">代表赛季</Text>
+                    <View className="native-career-season">
+                      <Text className="native-career-season__cup">
+                        {player.careerHighlights.signatureSeason.tournamentName}
+                      </Text>
+                      <Text className="native-career-season__team">
+                        {player.careerHighlights.signatureSeason.teamName}
+                      </Text>
+                      <Text className="native-career-season__headline">
+                        {player.careerHighlights.signatureSeason.headline}
+                      </Text>
+                      <Text className="native-career-season__summary">
+                        {player.careerHighlights.signatureSeason.summary}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+                {Boolean(player.careerHighlights?.classicMatches?.length) && (
+                  <View className="native-career-block">
+                    <Text className="native-profile-section-title">经典比赛</Text>
+                    {player.careerHighlights!.classicMatches.map((classic) => (
+                      <Button
+                        key={classic.matchId}
+                        className="native-career-classic"
+                        onClick={() => void openMatch(classic.matchId, classic.tournamentId)}
+                      >
+                        <View className="native-career-classic__head">
+                          <Text>
+                            {[classic.dateLabel, classic.competitionLabel].filter(Boolean).join(' · ')}
+                          </Text>
+                          <Text className="native-career-classic__tag">个人表现</Text>
+                        </View>
+                        <View className="native-career-classic__scoreline">
+                          <Text className="native-career-classic__team">{classic.homeTeamName}</Text>
+                          <Text className="native-career-classic__pill">
+                            {classic.homeScore} : {classic.awayScore}
+                            {classic.homePenaltyScore !== null && classic.awayPenaltyScore !== null
+                              ? ` (${classic.homePenaltyScore}:${classic.awayPenaltyScore})`
+                              : ''}
+                          </Text>
+                          <Text className="native-career-classic__team native-career-classic__team--away">
+                            {classic.awayTeamName}
+                          </Text>
+                        </View>
+                        <Text className="native-career-classic__headline">{classic.headline}</Text>
+                        <Text className="native-career-classic__summary">{classic.summary}</Text>
+                      </Button>
+                    ))}
+                  </View>
+                )}
                 <Text className="native-profile-section-title">五维能力</Text>
                 {(
                   [
@@ -223,7 +285,39 @@ export default function NativePlayerScreen({
                     <Text>{value ?? '—'}</Text>
                   </View>
                 ))}
-                <NativePlayerRadar abilities={player.abilities} active={tab === 0} />
+                <NativePlayerRadar abilities={player.abilities} active={activeTab === 0} />
+              </>,
+              <NativeEntitySchedule
+                entityKey={`player:${playerId}`}
+                matches={player.recentMatches}
+                active={activeTab === 1}
+                compact={compact}
+                viewportHeight={panel.height}
+                emptyText="暂无赛程"
+                perspectiveTeamIds={player.team ? [player.team.id] : []}
+                renderMeta={(match) => ({
+                  appearanceLabel: formatPlayerAppearance(match),
+                  appearanceTeamId: match.playerTeamId ?? player.team?.id ?? null,
+                })}
+              />,
+              ...(hasReferee && referee
+                ? [
+                    <NativeRefereePanel
+                      key="player-referee"
+                      profile={referee}
+                      own={Boolean(user?.id && referee.userId === user.id)}
+                      onChange={setReferee}
+                    />,
+                  ]
+                : []),
+              <>
+                {player.posts?.length ? (
+                  player.posts.map((post) => (
+                    <PostCard key={post.id} post={post} onOpen={() => void openPost(post.id)} />
+                  ))
+                ) : (
+                  <Text className="native-profile-copy">暂无球员动态</Text>
+                )}
               </>,
               <>
                 <NativeFacts
@@ -241,7 +335,7 @@ export default function NativePlayerScreen({
                   {player.bio || '这位球员暂时没有填写简介'}
                 </Text>
               </>,
-            ].map((_, index, list) => list[[2, 1, 0, 3][index]!])}
+            ]}
           />
           {editing && user && ownPlayer && (
             <NativeSelfPlayerDialog

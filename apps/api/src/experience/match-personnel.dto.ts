@@ -7,4 +7,7 @@ export class MatchOfficialDto {
   @ApiProperty() displayName!: string
   @ApiProperty({ type: String, nullable: true, format: 'uuid', description: '已有球员档案时返回；裁判无需创建球员档案' })
   playerId!: string | null
+
+  @ApiProperty({ enum: ['SIGNED', 'SCHEDULED'], required: false })
+  assignment?: 'SIGNED' | 'SCHEDULED'
 }

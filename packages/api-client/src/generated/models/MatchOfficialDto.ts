@@ -9,5 +9,5 @@ export type MatchOfficialDto = {
      * 已有球员档案时返回；裁判无需创建球员档案
      */
     playerId: string | null;
+    assignment?: 'SIGNED' | 'SCHEDULED';
 };
-

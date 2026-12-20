@@ -242,6 +242,9 @@ export interface PlayerStats {
   assists: number
   yellowCards: number
   redCards: number
+  wins?: number
+  cleanSheets?: number
+  seasonsCount?: number
   team: TeamSummary | null
 }
 
@@ -381,6 +384,39 @@ export interface PlayerDetailResponse {
   team: TeamSummary | null
   tournamentName: string | null
   stats: PlayerStats
+  careerHighlights?: {
+    wins: number
+    cleanSheets: number
+    seasonsCount: number
+    signatureSeason: {
+      tournamentId: string
+      tournamentName: string
+      teamName: string
+      headline: string
+      summary: string
+      appearances: number
+      starts: number
+      goals: number
+      assists: number
+      wins: number
+      cleanSheets: number
+    } | null
+    classicMatches: Array<{
+      matchId: string
+      tournamentId: string
+      dateLabel: string
+      competitionLabel: string
+      homeTeamName: string
+      awayTeamName: string
+      homeScore: number
+      awayScore: number
+      homePenaltyScore: number | null
+      awayPenaltyScore: number | null
+      headline: string
+      summary: string
+      isHome: boolean
+    }>
+  }
   recentMatches: Array<
     MatchSummary & {
       starter: boolean | null

@@ -214,11 +214,12 @@ export class OfficialSheetMediaController {
     @Query('w') width: string | undefined,
     @Res() response: Response,
   ) {
-    const file = await this.sheets.readMediaFile(sheetId, fileName)
     const requestedWidth = parseVariantWidth(width)
-    const variant = requestedWidth
-      ? await resizeMedia(file.body, file.mimeType, requestedWidth)
-      : file
+    const file = await this.sheets.readMediaFile(sheetId, fileName, requestedWidth)
+    const variant =
+      requestedWidth && !(file.fromPreview && requestedWidth >= 960)
+        ? await resizeMedia(file.body, file.mimeType, requestedWidth)
+        : file
     response.setHeader('Cache-Control', 'private, max-age=600')
     response.setHeader('X-Xiaoqiu-Media-Guard', '1')
     response.setHeader('X-Content-Type-Options', 'nosniff')

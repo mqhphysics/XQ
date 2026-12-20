@@ -166,6 +166,35 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
     )
   }
 
+  private previewSidecarPath(organizationId: string, matchId: string, sha256: string): string {
+    if (!/^[a-f0-9]{64}$/.test(sha256)) throw notFound('四官表预览不存在')
+    return resolve(
+      this.rootDirectory(),
+      assertUuidPath(organizationId, '组织标识'),
+      assertUuidPath(matchId, '比赛标识'),
+      `${sha256}.preview.jpg`,
+    )
+  }
+
+  private async ensurePreviewSidecar(
+    organizationId: string,
+    matchId: string,
+    sha256: string,
+    sourceBuffer: Buffer,
+  ): Promise<Buffer> {
+    const previewPath = this.previewSidecarPath(organizationId, matchId, sha256)
+    try {
+      return await readFile(previewPath)
+    } catch {
+      const previewBuffer = await sharp(sourceBuffer, { limitInputPixels: 100_000_000 })
+        .resize({ width: 960, height: 960, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 82, mozjpeg: true })
+        .toBuffer()
+      await writeFile(previewPath, previewBuffer).catch(() => undefined)
+      return previewBuffer
+    }
+  }
+
   async cleanupExpiredStaging() {
     const root = this.stagingRoot()
     let organizations: Dirent[]
@@ -474,25 +503,40 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
       throw badRequest('图片分辨率过低，无法作为四官表原图存档')
     }
 
-    // Apply EXIF normalization and auto-rotate landscape sheets to portrait so vertical forms stay upright.
+    // Apply EXIF normalization, auto-rotate landscape sheets to portrait, and cap huge >2400px camera shots to 2200px.
     const needsExifRotate = Boolean(meta.orientation && meta.orientation > 1)
     const exifSwaps = (meta.orientation ?? 1) >= 5
     const effW = exifSwaps ? height : width
     const effH = exifSwaps ? width : height
     const needsPortraitRotate = effW > effH
-    if (needsExifRotate || needsPortraitRotate) {
-      let rotated = sharp(rawBuffer, { limitInputPixels: 100_000_000 }).rotate()
+    const needsDownscale = Math.max(effW, effH) > 2400
+    let storedExt = formatSpec.ext
+    let storedMime = formatSpec.mimeType
+    if (needsExifRotate || needsPortraitRotate || needsDownscale) {
+      let transformed = sharp(rawBuffer, { limitInputPixels: 100_000_000 }).rotate()
       if (needsPortraitRotate) {
-        rotated = rotated.rotate(90)
+        transformed = transformed.rotate(90)
       }
-      finalBuffer = await encodeSheetBuffer(rotated, formatSpec.ext)
-      const rotatedMeta = await sharp(finalBuffer, { limitInputPixels: 100_000_000 }).metadata()
-      width = rotatedMeta.width ?? effW
-      height = rotatedMeta.height ?? effH
+      if (needsDownscale) {
+        transformed = transformed.resize({
+          width: 2200,
+          height: 2200,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        if (storedExt === 'png') {
+          storedExt = 'jpg'
+          storedMime = 'image/jpeg'
+        }
+      }
+      finalBuffer = await encodeSheetBuffer(transformed, storedExt, needsDownscale)
+      const transformedMeta = await sharp(finalBuffer, { limitInputPixels: 100_000_000 }).metadata()
+      width = transformedMeta.width ?? effW
+      height = transformedMeta.height ?? effH
     }
 
     const sha256 = createHash('sha256').update(finalBuffer).digest('hex')
-    const fileName = `${sha256}.${formatSpec.ext}`
+    const fileName = `${sha256}.${storedExt}`
     const targetDir = resolve(
       this.rootDirectory(),
       assertUuidPath(session.organizationId, '组织标识'),
@@ -505,6 +549,9 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
     } catch (issue) {
       if ((issue as NodeJS.ErrnoException).code !== 'EEXIST') throw issue
     }
+    await this.ensurePreviewSidecar(session.organizationId, match.id, sha256, finalBuffer).catch(
+      () => undefined,
+    )
 
     const sheetId = randomUUID()
     await this.prisma.$transaction(async (tx) => {
@@ -516,7 +563,7 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
           matchId: match.id,
           uploadedByUserId: session.userId,
           fileName,
-          mimeType: formatSpec.mimeType,
+          mimeType: storedMime,
           byteSize: finalBuffer.length,
           width,
           height,
@@ -540,7 +587,7 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
             matchId: match.id,
             tournamentId: match.tournamentId,
             fileName,
-            mimeType: formatSpec.mimeType,
+            mimeType: storedMime,
             byteSize: finalBuffer.length,
             width,
             height,
@@ -634,6 +681,9 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
     } catch (issue) {
       if ((issue as NodeJS.ErrnoException).code !== 'EEXIST') throw issue
     }
+    await this.ensurePreviewSidecar(row.organizationId, row.matchId, newSha, rotatedBuffer).catch(
+      () => undefined,
+    )
     await this.prisma.matchOfficialSheet.update({
       where: { id: row.id },
       data: {
@@ -699,13 +749,39 @@ export class OfficialSheetService implements OnModuleInit, OnModuleDestroy {
     return { items }
   }
 
-  async readMediaFile(sheetId: string, fileName: string): Promise<{ body: Buffer; mimeType: string }> {
+  async readMediaFile(
+    sheetId: string,
+    fileName: string,
+    requestedWidth?: number,
+  ): Promise<{ body: Buffer; mimeType: string; fromPreview?: boolean }> {
     const cleanSheetId = assertUuidPath(sheetId, '四官表标识')
     if (!STORED_FILENAME_PATTERN.test(fileName)) throw notFound('四官表图片不存在')
     const row = await this.prisma.matchOfficialSheet.findFirst({
       where: { id: cleanSheetId, deletedAt: null },
     })
     if (!row) throw notFound('四官表图片不存在或已删除')
+    if (requestedWidth && requestedWidth <= 960) {
+      const previewPath = this.previewSidecarPath(row.organizationId, row.matchId, row.sha256)
+      try {
+        const cached = await readFile(previewPath)
+        return { body: cached, mimeType: 'image/jpeg', fromPreview: true }
+      } catch {
+        try {
+          const original = await readFile(
+            this.storedFilePath(row.organizationId, row.matchId, row.fileName),
+          )
+          const generated = await this.ensurePreviewSidecar(
+            row.organizationId,
+            row.matchId,
+            row.sha256,
+            original,
+          )
+          return { body: generated, mimeType: 'image/jpeg', fromPreview: true }
+        } catch {
+          throw notFound('四官表原图文件不存在')
+        }
+      }
+    }
     try {
       const body = await readFile(this.storedFilePath(row.organizationId, row.matchId, row.fileName))
       return { body, mimeType: row.mimeType }
@@ -1293,7 +1369,7 @@ export function serializeSheetRow(
     uploadedByName: row.uploadedBy?.displayName ?? '赛事工作人员',
     createdAt: row.createdAt.toISOString(),
     imageUrl,
-    previewUrl: `${imageUrl}?w=480`,
+    previewUrl: `${imageUrl}?w=960`,
     ...(cleanOrigin ? { originalUrl: `${cleanOrigin}${imageUrl}` } : {}),
   }
 }
@@ -1328,14 +1404,17 @@ function forbidden(message: string) {
 async function encodeSheetBuffer(
   pipeline: sharp.Sharp,
   ext: 'jpg' | 'png' | 'webp',
+  optimized = false,
 ): Promise<Buffer> {
   if (ext === 'jpg') {
-    return pipeline.jpeg({ quality: 96, chromaSubsampling: '4:4:4' }).toBuffer()
+    return optimized
+      ? pipeline.jpeg({ quality: 86, mozjpeg: true }).toBuffer()
+      : pipeline.jpeg({ quality: 96, chromaSubsampling: '4:4:4' }).toBuffer()
   }
   if (ext === 'png') {
     return pipeline.png({ compressionLevel: 6 }).toBuffer()
   }
-  return pipeline.webp({ quality: 96 }).toBuffer()
+  return pipeline.webp({ quality: optimized ? 86 : 96 }).toBuffer()
 }
 
 function conflict(message: string) {

@@ -148,6 +148,16 @@ export class OfficialSheetAiPenaltyKickResultDto {
   @ApiProperty({ type: String, nullable: true }) playerId!: string | null
 }
 
+export class OfficialSheetAiOfficialResultDto {
+  @ApiProperty({ enum: ['REFEREE', 'ASSISTANT_REFEREE_1', 'ASSISTANT_REFEREE_2', 'FOURTH_OFFICIAL'] })
+  role!: 'REFEREE' | 'ASSISTANT_REFEREE_1' | 'ASSISTANT_REFEREE_2' | 'FOURTH_OFFICIAL'
+  @ApiProperty() rawName!: string
+  @ApiProperty({ type: String, nullable: true, format: 'uuid' }) studentRecordId!: string | null
+  @ApiProperty() displayName!: string
+  @ApiProperty({ enum: ['HIGH', 'LOW'] }) confidence!: 'HIGH' | 'LOW'
+  @ApiProperty() ambiguous!: boolean
+}
+
 export class OfficialSheetAiParsedResultDto {
   @ApiProperty({ type: Number, nullable: true }) homeScore!: number | null
   @ApiProperty({ type: Number, nullable: true }) awayScore!: number | null
@@ -166,6 +176,10 @@ export class OfficialSheetAiParsedResultDto {
   @ApiProperty({ type: Number, nullable: true }) penaltyRounds!: number | null
   @ApiProperty({ type: [OfficialSheetAiPenaltyKickResultDto] })
   penaltyKicks!: OfficialSheetAiPenaltyKickResultDto[]
+  @ApiPropertyOptional({ type: [OfficialSheetAiOfficialResultDto] })
+  officials?: OfficialSheetAiOfficialResultDto[]
+  @ApiPropertyOptional({ type: [String] })
+  uncertainItems?: string[]
   @ApiProperty() notes!: string
 }
 

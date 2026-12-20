@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { OfficialSheetAiEventResultDto } from './OfficialSheetAiEventResultDto';
+import type { OfficialSheetAiOfficialResultDto } from './OfficialSheetAiOfficialResultDto';
 import type { OfficialSheetAiPenaltyKickResultDto } from './OfficialSheetAiPenaltyKickResultDto';
 export type OfficialSheetAiParsedResultDto = {
     homeScore: number | null;
@@ -15,5 +16,7 @@ export type OfficialSheetAiParsedResultDto = {
     events: Array<OfficialSheetAiEventResultDto>;
     penaltyRounds: number | null;
     penaltyKicks: Array<OfficialSheetAiPenaltyKickResultDto>;
+    officials?: Array<OfficialSheetAiOfficialResultDto>;
+    uncertainItems?: Array<string>;
     notes: string;
 };
